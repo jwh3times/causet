@@ -1,0 +1,52 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx48eorgeac752352060",
+      "mode": "compact",
+      "sourceRef": "feat/427-generated-records",
+      "sourceHead": "f03ac648ac1705f4e6c34560dfad331ebafef8b3",
+      "sourceSubject": "docs: state the corpus's record odds as the forced cases give them (#427)",
+      "targetBefore": "3d1f96333c393591e39ddfadf7f2c704baf22833",
+      "landingCommit": "2e18ebffae27ec4caf33f89501c73cecb8542ef1",
+      "base": "3d1f96333c393591e39ddfadf7f2c704baf22833",
+      "absorbedCommits": [
+        "eb8ca583e61eed849e8cb62dfb99eb1afa09216a",
+        "6784e0d5afa8c33118ccee53956e6c7733c94cf2",
+        "7d4d75de42fc632cee368cc3d6ae86958773360a",
+        "f03ac648ac1705f4e6c34560dfad331ebafef8b3"
+      ],
+      "absorbedChanges": [
+        "ch_0mx3r2ra0f2849488460e",
+        "ch_0mx3r8nuk88c18802b1ab",
+        "ch_0mx403vnz670f6211054c",
+        "ch_0mx43sz72445c0d1e6a13"
+      ],
+      "resultTree": "ab4b0577dfcc723a574bc898ecb5bb88291bd15f",
+      "createdAt": "2026-12-01T05:03:34.192Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mx48epg480ac78206dd0",
+      "commit": "2e18ebffae27ec4caf33f89501c73cecb8542ef1",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "6784e0d5afa8c33118ccee53956e6c7733c94cf2",
+        "7d4d75de42fc632cee368cc3d6ae86958773360a",
+        "eb8ca583e61eed849e8cb62dfb99eb1afa09216a",
+        "f03ac648ac1705f4e6c34560dfad331ebafef8b3"
+      ],
+      "createdAt": "2026-12-01T05:03:34.996Z"
+    }
+  ]
+}
