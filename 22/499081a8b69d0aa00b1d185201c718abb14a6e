@@ -1,0 +1,21 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mx5rxz75fdabf65cae9d",
+      "commit": "22499081a8b69d0aa00b1d185201c718abb14a6e",
+      "changeId": "ch_0mx5rxz2r0010e54d20b0",
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "declared",
+      "carriedFrom": [],
+      "createdAt": "2026-12-02T06:58:12.977Z"
+    }
+  ]
+}
