@@ -1,0 +1,46 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx2jwbe8d5e1bee28cff",
+      "mode": "compact",
+      "sourceRef": "docs/500-ci-summaries",
+      "sourceHead": "c58f12777fe25f13480e0283e361c8a927246fbd",
+      "sourceSubject": "docs: update docs and changelog",
+      "targetBefore": "ed1fbb3eee58554b7f92eb59454856e40784a758",
+      "landingCommit": "58d1b2e1148440be3e6eb3aafee2fa04db693361",
+      "base": "ed1fbb3eee58554b7f92eb59454856e40784a758",
+      "absorbedCommits": [
+        "a74b0bd48f2893480bc924ef2af6ba636f9bba18",
+        "c58f12777fe25f13480e0283e361c8a927246fbd"
+      ],
+      "absorbedChanges": [
+        "ch_0mx2j1mn66db635f15c32",
+        "ch_0mx2j7zqcea9ece5a4268"
+      ],
+      "resultTree": "ef3a4c5931b4efd89f84b1c1fc1b2dd8665af561",
+      "createdAt": "2026-11-30T00:49:40.092Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mx2jwbzrb10e4895e445",
+      "commit": "58d1b2e1148440be3e6eb3aafee2fa04db693361",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "a74b0bd48f2893480bc924ef2af6ba636f9bba18",
+        "c58f12777fe25f13480e0283e361c8a927246fbd"
+      ],
+      "createdAt": "2026-11-30T00:49:40.791Z"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my7i0j5je9bba96f29fd",
+      "mode": "compact",
+      "sourceRef": "fix/578-push-keeps-unread-records",
+      "sourceHead": "5327d9348a81ba5b754ddb91824e69441555d807",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "a1394944fe82b31f4565b58c27f42f2b657abc69",
+      "landingCommit": "a5d7b07e624a59d42fe78f7d5163075dce8a7cbd",
+      "base": "a1394944fe82b31f4565b58c27f42f2b657abc69",
+      "absorbedCommits": [
+        "6cdf498a4c0b7dfdecb5db374c9bef5623cb5332",
+        "308b846eea6eb5528b0545ae125f1fb1940faf6a",
+        "5327d9348a81ba5b754ddb91824e69441555d807"
+      ],
+      "absorbedChanges": [
+        "ch_0my6zy4cj9730d8f1c479",
+        "ch_0my7gnypvceab79b91db1",
+        "ch_0my7gnz9168e14b4d92a4"
+      ],
+      "resultTree": "66f3960cace6cb247a7a722d9beece14b82e7bf4",
+      "createdAt": "2026-12-28T16:35:30.735Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0my7i0jk7a19a149c4c40",
+      "commit": "a5d7b07e624a59d42fe78f7d5163075dce8a7cbd",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-6"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "308b846eea6eb5528b0545ae125f1fb1940faf6a",
+        "5327d9348a81ba5b754ddb91824e69441555d807",
+        "6cdf498a4c0b7dfdecb5db374c9bef5623cb5332"
+      ],
+      "createdAt": "2026-12-28T16:35:31.207Z"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx168g22a2e18b5f5fe0",
+      "mode": "compact",
+      "sourceRef": "docs/favicon",
+      "sourceHead": "9f7288d32f99990ef07b6e7c7cb33b2cadea010b",
+      "sourceSubject": "docs: keep only the SVG icon, since every file here is text",
+      "targetBefore": "c536e20cd057c2d540ff8ea8c10299779a797b80",
+      "landingCommit": "819e6b41a943fde2f762e6b4a0b645ef0260303a",
+      "base": "c536e20cd057c2d540ff8ea8c10299779a797b80",
+      "absorbedCommits": [
+        "92f567c4080ea219d7a2ae6801eb2268b74aebd9",
+        "fd43c3086c70f976111929406e3fb8f69eb1cb30",
+        "9f7288d32f99990ef07b6e7c7cb33b2cadea010b"
+      ],
+      "absorbedChanges": [
+        "ch_0mx14s81y1c4faac2d801",
+        "ch_0mx14tcgf5c9ee821b38b",
+        "ch_0mx15itka9208c347e27c"
+      ],
+      "resultTree": "234452a7218927e838284c1a7714fa03dbae25d3",
+      "createdAt": "2026-11-29T01:39:25.206Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mx168gjp62db7c321ee6",
+      "commit": "819e6b41a943fde2f762e6b4a0b645ef0260303a",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "92f567c4080ea219d7a2ae6801eb2268b74aebd9",
+        "9f7288d32f99990ef07b6e7c7cb33b2cadea010b",
+        "fd43c3086c70f976111929406e3fb8f69eb1cb30"
+      ],
+      "createdAt": "2026-11-29T01:39:25.765Z"
+    }
+  ]
+}

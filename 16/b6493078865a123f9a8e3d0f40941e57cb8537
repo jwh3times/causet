@@ -1,0 +1,25 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my7us2a680fcd028d43c",
+      "mode": "compact",
+      "sourceRef": "origin/chore/take-skills",
+      "sourceHead": "a26df408aad9a160eb1b5339e9afc9c7d8e82b2b",
+      "sourceSubject": "chore: take the latest shared skills",
+      "targetBefore": "581f6ef1e58be4fc9583ef6b0db48f180058e755",
+      "landingCommit": "16b6493078865a123f9a8e3d0f40941e57cb8537",
+      "base": "581f6ef1e58be4fc9583ef6b0db48f180058e755",
+      "absorbedCommits": [
+        "a26df408aad9a160eb1b5339e9afc9c7d8e82b2b"
+      ],
+      "absorbedChanges": [
+        "git:a26df408aad9a160eb1b5339e9afc9c7d8e82b2b"
+      ],
+      "resultTree": "0c69b7f433161b18de8e4f8fed11c8e56ece2dd4",
+      "createdAt": "2026-12-28T22:32:50.637Z"
+    }
+  ]
+}
