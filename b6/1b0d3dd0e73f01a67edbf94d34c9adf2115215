@@ -1,0 +1,27 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx3f585rd84cd08aacf5",
+      "mode": "compact",
+      "sourceRef": "chore/take-skills",
+      "sourceHead": "e3296f621d09cf487e4ce4a4f0cf9d887cd7f074",
+      "sourceSubject": "Merge remote-tracking branch 'origin/main' into chore/take-skills",
+      "targetBefore": "3593ffa33268a35632ba02767cad3476ea566bb0",
+      "landingCommit": "b61b0d3dd0e73f01a67edbf94d34c9adf2115215",
+      "base": "3593ffa33268a35632ba02767cad3476ea566bb0",
+      "absorbedCommits": [
+        "4d7cf6d7b73933ba2f171bed7a1975dd2ecd557f",
+        "e3296f621d09cf487e4ce4a4f0cf9d887cd7f074"
+      ],
+      "absorbedChanges": [
+        "git:4d7cf6d7b73933ba2f171bed7a1975dd2ecd557f",
+        "git:e3296f621d09cf487e4ce4a4f0cf9d887cd7f074"
+      ],
+      "resultTree": "d3b15e7b5880d98e05c1465223dbf63a2cddfa46",
+      "createdAt": "2026-11-30T15:24:23.885Z"
+    }
+  ]
+}

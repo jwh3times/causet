@@ -1,0 +1,49 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my61z4gd39262e643890",
+      "mode": "compact",
+      "sourceRef": "fix/563-one-note-text",
+      "sourceHead": "1e2c72dab7a0af7cd899dc56339f8bb40f427141",
+      "sourceSubject": "test: cover blank notes in receipts and the report on a receipt over the bound (#563)",
+      "targetBefore": "a1b05e5f4e476ccb223612205e83371ab13f3644",
+      "landingCommit": "9e100045bce8eb6a7f08e74d5f1e9eaabd58843b",
+      "base": "a1b05e5f4e476ccb223612205e83371ab13f3644",
+      "absorbedCommits": [
+        "609c39c8a5cae99e8b51f925fd7f8dd7945715fa",
+        "4adbe20f93ff77461edc44184dae8e90824796e5",
+        "1e2c72dab7a0af7cd899dc56339f8bb40f427141"
+      ],
+      "absorbedChanges": [
+        "ch_0my5ko5lx24ec52c6cf3a",
+        "ch_0my5vmpsl1a30818bae20",
+        "ch_0my5xrptbea7729a4f001"
+      ],
+      "resultTree": "f8acd4f0b51292ed2990c4c3d9f5532cf3d1729f",
+      "createdAt": "2026-12-27T16:18:44.995Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0my61z4usa0b07d4520d7",
+      "commit": "9e100045bce8eb6a7f08e74d5f1e9eaabd58843b",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-6"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "1e2c72dab7a0af7cd899dc56339f8bb40f427141",
+        "4adbe20f93ff77461edc44184dae8e90824796e5",
+        "609c39c8a5cae99e8b51f925fd7f8dd7945715fa"
+      ],
+      "createdAt": "2026-12-27T16:18:45.460Z"
+    }
+  ]
+}
