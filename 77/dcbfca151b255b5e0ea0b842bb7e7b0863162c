@@ -1,0 +1,46 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx13u4r9f4080aee0477",
+      "mode": "compact",
+      "sourceRef": "feat/425-op-undo-restore",
+      "sourceHead": "cd5f3faccf680a32c9519343b8d898d093525125",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "fbab63885d0e64b9911d5e6def6fe4c92ac00091",
+      "landingCommit": "77dcbfca151b255b5e0ea0b842bb7e7b0863162c",
+      "base": "fbab63885d0e64b9911d5e6def6fe4c92ac00091",
+      "absorbedCommits": [
+        "3a464b51727c35429005ff9ecb92189fe750724f",
+        "cd5f3faccf680a32c9519343b8d898d093525125"
+      ],
+      "absorbedChanges": [
+        "ch_0mx0x7gro099f93cba8a5",
+        "ch_0mx0ywtps7c3cbe67c394"
+      ],
+      "resultTree": "a57bb53c2f91ea747cf7d8637c1351c063979750",
+      "createdAt": "2026-11-29T00:32:18.123Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mx13u55zfa06eaca14df",
+      "commit": "77dcbfca151b255b5e0ea0b842bb7e7b0863162c",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "3a464b51727c35429005ff9ecb92189fe750724f",
+        "cd5f3faccf680a32c9519343b8d898d093525125"
+      ],
+      "createdAt": "2026-11-29T00:32:18.599Z"
+    }
+  ]
+}
