@@ -30,7 +30,8 @@ the versioned record of delivered behavior.
   signatures and actors, facts and the fact log, names and the operation log,
   how import derives them, what `cst log` and `cst show` print of them,
   what `cst branch` and `cst tag` list, how `cst branch` writes branches,
-  what `cst op log` and `cst op show` show, and which facts `cst provenance`,
+  what `cst op log` and `cst op show` show, how `cst op undo` and
+  `cst op restore` write, and which facts `cst provenance`,
   `cst receipts` and `cst metadata status` and `validate` read, published
   before its code, with no compatibility promised yet.
 - [Structured-document adapter contract](structured-document-adapters.md) —

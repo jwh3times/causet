@@ -37,6 +37,10 @@ A **name** is a kind and a name within it, and a value:
 | tag | `02` | `v1` | `cst tag`, and import |
 | remote-tracking | `03` | `origin/main` | import only, until N5 defines remotes |
 
+`cst op undo` and `cst op restore` (§2.6) also write names of every kind:
+they put a view back, remote-tracking names included, as the operation they
+undo or restore left them.
+
 A branch may be **local**: N5 never sends a local branch unless asked
 (decision 9). Only a branch is local.
 
