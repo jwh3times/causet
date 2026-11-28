@@ -2,7 +2,8 @@
 //! and 12, docs/native-history/operations.md §3): who a write's operation
 //! names as its actor, writing one with no lock, and `cst op log` and
 //! `cst op show`, cst's own commands, with human output and `--json`
-//! (`causet.operations/v1`, `causet.operation/v1`).
+//! (`causet.operations/v1`, `causet.operation/v1`); and `cst op undo` and
+//! `cst op restore` (#425, §2.6), each a write of one operation.
 //!
 //! An operation's actor is declared, never inferred, as provenance is:
 //! `--actor <name>`, with `--kind human|agent` and `--for <name>`, or
@@ -19,9 +20,11 @@ use causet_engine::errors::{GitError, GitResult};
 use causet_history::action::{ActionActor, Time};
 use causet_history::actor::Kind as ActorKind;
 use causet_history::date::{DateMode, ident_date};
-use causet_history::names::{Name, Target, Value as NameValue};
+use causet_history::fact_log::Scope;
+use causet_history::names::{Kind, Name, Target, Value as NameValue};
 use causet_history::op_log;
 use causet_history::operation::{Operation, View};
+use causet_history::undo;
 use causet_import::store_error;
 use causet_model::json::{Object as JsonObject, Value, string, stringify_pretty};
 use causet_store::id::{NativeId, Type, hex};
@@ -33,7 +36,7 @@ use std::path::Path;
 const OPERATION_SCHEMA: &str = "causet.operation/v1";
 const OPERATIONS_SCHEMA: &str = "causet.operations/v1";
 
-const OP_USAGE: &str = "Usage: cst op log [-<n> | -n <n> | --max-count=<n>] [--json], or cst op show [<operation>] [--json]";
+const OP_USAGE: &str = "Usage: cst op log [-<n> | -n <n> | --max-count=<n>] [--json], cst op show [<operation>] [--json], cst op undo [<operation>] [--json], or cst op restore <operation> [--json]";
 
 /// How many hex digits human output shows of an ID.
 pub const SHOWN: usize = 12;
@@ -193,14 +196,28 @@ pub fn target_json(repository: &Repository, target: &Target) -> GitResult<Value>
   Ok(Value::Object(object))
 }
 
-/// A conflicted name's sides as human output shows them, an absent side
-/// being one that deleted it: `conflicted: 0136ed38eb3a, absent`.
+/// A name's sides as human output lists them, an absent side being one that
+/// deleted it: `0136ed38eb3a, absent`, or a resolved name's one target.
+pub fn sides(name: &Name) -> String {
+  match &name.value {
+    NameValue::Conflicted { adds, .. } => adds.iter().map(|add| add.as_ref().map_or("absent".to_string(), shown_target)).collect::<Vec<_>>().join(", "),
+    NameValue::Resolved(target) => shown_target(target),
+  }
+}
+
+/// A conflicted name's sides as human output shows them:
+/// `conflicted: 0136ed38eb3a, absent`.
 pub fn conflicted_sides(name: &Name) -> String {
-  let sides: Vec<String> = match &name.value {
-    NameValue::Conflicted { adds, .. } => adds.iter().map(|add| add.as_ref().map_or("absent".to_string(), shown_target)).collect(),
-    NameValue::Resolved(target) => vec![shown_target(target)],
-  };
-  format!("conflicted: {}", sides.join(", "))
+  format!("conflicted: {}", sides(name))
+}
+
+/// What a name holds, as human output shows it: its target, or a conflicted
+/// one's sides.
+pub fn was(name: &Name) -> String {
+  match &name.value {
+    NameValue::Resolved(target) => shown_target(target),
+    NameValue::Conflicted { .. } => conflicted_sides(name),
+  }
 }
 
 /// A name as an operation's view and `causet.names/v2` hold it: its kind,
@@ -308,7 +325,7 @@ pub fn shown_target(target: &Target) -> String {
   }
 }
 
-/// `cst op`: `log` or `show`.
+/// `cst op`: `log`, `show`, `undo` or `restore`.
 pub fn op(args: &[OsString], root: &Path) -> GitResult<i32> {
   let json = wants_json(args);
   match run(args, root) {
@@ -320,15 +337,17 @@ pub fn op(args: &[OsString], root: &Path) -> GitResult<i32> {
 fn run(args: &[OsString], root: &Path) -> GitResult<i32> {
   // `--json` may come before the subcommand, and is the subcommand's.
   let Some(at) = args.iter().position(|arg| arg != "--json") else {
-    return Err(GitError::new("usage-missing-argument", format!("cst op takes log or show. {OP_USAGE}")));
+    return Err(GitError::new("usage-missing-argument", format!("cst op takes log, show, undo or restore. {OP_USAGE}")));
   };
   let rest: Vec<OsString> = args[..at].iter().chain(&args[at + 1..]).cloned().collect();
   match args[at].to_string_lossy().as_ref() {
     "log" => log(&rest, root),
     "show" => show(&rest, root),
+    "undo" => write_over_log(LogWrite::Undo, args, &rest, root),
+    "restore" => write_over_log(LogWrite::Restore, args, &rest, root),
     other => Err(GitError::new(
       "usage-unknown-command",
-      format!("cst op has no subcommand '{other}'; it takes log or show. {OP_USAGE}"),
+      format!("cst op has no subcommand '{other}'; it takes log, show, undo or restore. {OP_USAGE}"),
     )),
   }
 }
@@ -393,14 +412,14 @@ fn log(args: &[OsString], root: &Path) -> GitResult<i32> {
 
 /// The operation a prefix of its ID names: the current one for none, which
 /// several current heads leave none of: their merge is no operation.
-fn resolve(repository: &Repository, given: Option<&[u8]>) -> GitResult<NativeId> {
+fn resolve(repository: &Repository, given: Option<&[u8]>, subcommand: &str) -> GitResult<NativeId> {
   let Some(given) = given else {
     return match repository.heads.as_slice() {
       [one] => Ok(*one),
       heads => Err(GitError::new(
         "ambiguous-match",
         format!(
-          "This clone has {} current operations, {}, which two writers left and the next write merges (docs/native-history/operations.md §3.2); name one with cst op show <operation>.",
+          "This clone has {} current operations, {}, which two writers left and the next write merges (docs/native-history/operations.md §3.2); name one with cst op {subcommand} <operation>.",
           heads.len(),
           heads.iter().map(short).collect::<Vec<_>>().join(" and ")
         ),
@@ -449,7 +468,7 @@ fn show(args: &[OsString], root: &Path) -> GitResult<i32> {
     }
   }
   let repository = Repository::open(root)?;
-  let id = resolve(&repository, given.as_deref())?;
+  let id = resolve(&repository, given.as_deref(), "show")?;
   let operation = Operation::read(&repository.store, &id).map_err(store_error)?;
   if json {
     print_json(&operation_json(&repository, &id, &operation)?);
@@ -465,12 +484,172 @@ fn show(args: &[OsString], root: &Path) -> GitResult<i32> {
   out.push_str(&format!("\nShared heads: {}\nLocal heads:  {}\n", heads(&operation.view.shared), heads(&operation.view.local)));
   for name in &operation.view.names {
     let local = if name.local { " (local)" } else { "" };
-    let value = match &name.value {
-      NameValue::Resolved(target) => shown_target(target),
-      NameValue::Conflicted { .. } => conflicted_sides(name),
-    };
-    out.push_str(&format!("{} {}{local} -> {value}\n", name.kind.word(), lossy(&name.name)));
+    out.push_str(&format!("{} {}{local} -> {}\n", name.kind.word(), lossy(&name.name), was(name)));
   }
   let _ = std::io::stdout().lock().write_all(out.as_bytes());
   Ok(0)
+}
+
+/// Which write over the operation log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogWrite {
+  /// `cst op undo`: the current view with an operation's change reversed.
+  Undo,
+  /// `cst op restore`: an operation's view.
+  Restore,
+}
+
+impl LogWrite {
+  fn word(self) -> &'static str {
+    match self {
+      LogWrite::Undo => "undo",
+      LogWrite::Restore => "restore",
+    }
+  }
+}
+
+/// `cst op undo [<operation>]` and `cst op restore <operation>` (§2.6): one
+/// operation that follows the current heads, whose view is the current one
+/// with the named operation's change reversed, or the named operation's.
+/// `given` is every argument after `op`, as the operation records them, and
+/// `args` those after the subcommand.
+fn write_over_log(write_kind: LogWrite, given: &[OsString], args: &[OsString], root: &Path) -> GitResult<i32> {
+  let subcommand = write_kind.word();
+  let mut json = false;
+  let mut actor = ActorOptions::default();
+  let mut named: Option<Vec<u8>> = None;
+  let mut rest = args.iter();
+  while let Some(arg) = rest.next() {
+    let arg = bytes_of(arg);
+    if arg == b"--json" {
+      json = true;
+    } else if actor.take(&arg, &mut rest)? {
+    } else if arg.first() == Some(&b'-') {
+      return Err(unknown(subcommand, &lossy(&arg)));
+    } else if named.is_some() {
+      return Err(GitError::new("usage-conflicting-options", format!("cst op {subcommand} takes one operation. {OP_USAGE}")));
+    } else {
+      named = Some(arg);
+    }
+  }
+  if write_kind == LogWrite::Restore && named.is_none() {
+    return Err(GitError::new(
+      "usage-missing-argument",
+      format!("cst op restore takes the operation whose view to return to. {OP_USAGE}"),
+    ));
+  }
+  let actor = actor.actor(&format!("op {subcommand}"))?;
+  let repository = Repository::open(root)?;
+  let id = resolve(&repository, named.as_deref(), subcommand)?;
+  let operation = Operation::read(&repository.store, &id).map_err(store_error)?;
+  let (view, kept) = match write_kind {
+    LogWrite::Restore => (operation.view.clone(), Vec::new()),
+    LogWrite::Undo => match undo::undone(&repository.store, &repository.view, &operation).map_err(store_error)? {
+      Some(undone) => (undone.view, undone.kept),
+      None => {
+        return Err(GitError::new(
+          "precondition-not-met",
+          format!(
+            "Operation {} is the import that made this store, so undoing it would leave no name; return to another operation's view with cst op restore <operation>.",
+            short(&id)
+          ),
+        ));
+      }
+    },
+  };
+  // As `cst branch -d` refuses the branch HEAD names (§2.4).
+  for branch in repository.head_branches() {
+    if repository.view.name(Kind::Branch, &branch).is_some() && view.name(Kind::Branch, &branch).is_none() {
+      return Err(GitError::new(
+        "no-match",
+        format!(
+          "HEAD names the branch '{}', which this would delete: HEAD would name nothing (docs/native-history/operations.md §2.6).",
+          lossy(&branch)
+        ),
+      ));
+    }
+  }
+  // Nothing changes, and one operation already holds the view: none is
+  // written. With several heads the write is also their merge.
+  if view == repository.view
+    && let [current] = repository.heads.as_slice()
+  {
+    if json {
+      let operation = Operation::read(&repository.store, current).map_err(store_error)?;
+      print_json(&operation_json(&repository, current, &operation)?);
+      return Ok(0);
+    }
+    let said = match write_kind {
+      LogWrite::Undo => {
+        format!("Nothing to undo: the current view already leaves operation {}'s change undone, so no operation was written.", short(&id))
+      }
+      LogWrite::Restore => format!("The current view is already operation {}'s, so no operation was written.", short(&id)),
+    };
+    let _ = writeln!(std::io::stdout().lock(), "{said}");
+    return Ok(0);
+  }
+  let said = changes(&repository.view, &view);
+  let mut command = vec![b"op".to_vec()];
+  command.extend(given.iter().map(bytes_of));
+  let (written, operation_written) = write(&repository, actor, command, view)?;
+  {
+    let mut err = std::io::stderr().lock();
+    for scope in kept {
+      let chain = if scope == Scope::Shared { "shared" } else { "local" };
+      let _ = writeln!(err, "warning: the {chain} facts operation {} added stay current: entries written since build on them", short(&id));
+    }
+  }
+  if json {
+    print_json(&operation_json(&repository, &written, &operation_written)?);
+    return Ok(0);
+  }
+  let mut out = std::io::stdout().lock();
+  for line in said {
+    let _ = writeln!(out, "{line}");
+  }
+  let _ = writeln!(out, "Operation {}.", short(&written));
+  Ok(0)
+}
+
+/// A line for each change from the view `old` to `new`, as `cst branch`
+/// says its own: each name in order of kind, then of name, then each chain
+/// of the fact log whose heads moved.
+fn changes(old: &View, new: &View) -> Vec<String> {
+  let keys: std::collections::BTreeSet<(Kind, Vec<u8>)> =
+    old.names.iter().chain(&new.names).map(|name| (name.kind, name.name.clone())).collect();
+  let mut said = Vec::new();
+  for (kind, key) in keys {
+    let shown = format!("{} {}", kind.word(), lossy(&key));
+    match (old.name(kind, &key), new.name(kind, &key)) {
+      (None, None) => {}
+      (Some(was_held), None) => said.push(format!("Deleted {shown} (was {}).", was(was_held))),
+      (before, Some(now)) => {
+        let moved = before.is_none_or(|before| before.value != now.value);
+        if moved {
+          said.push(match (before.map(|before| &before.value), &now.value) {
+            (_, NameValue::Conflicted { .. }) => format!("Conflicted {shown}: {}.", sides(now)),
+            (None, NameValue::Resolved(target)) => format!("Created {shown} at {}.", shown_target(target)),
+            (Some(NameValue::Resolved(from)), NameValue::Resolved(to)) => {
+              format!("Moved {shown} from {} to {}.", shown_target(from), shown_target(to))
+            }
+            (Some(NameValue::Conflicted { .. }), NameValue::Resolved(to)) => {
+              format!("Resolved {shown} ({}) to {}.", conflicted_sides(before.expect("a held name")), shown_target(to))
+            }
+          });
+        }
+        if before.map_or(now.local, |before| before.local != now.local) {
+          let mut word = kind.word().to_string();
+          word[..1].make_ascii_uppercase();
+          said.push(format!("{word} {} is {}.", lossy(&key), if now.local { "local" } else { "not local" }));
+        }
+      }
+    }
+  }
+  let heads = |ids: &[NativeId]| if ids.is_empty() { "none".to_string() } else { ids.iter().map(short).collect::<Vec<_>>().join(", ") };
+  for (chain, before, after) in [("shared", &old.shared, &new.shared), ("local", &old.local, &new.local)] {
+    if before != after {
+      said.push(format!("Moved the {chain} fact-log heads from {} to {}.", heads(before), heads(after)));
+    }
+  }
+  said
 }

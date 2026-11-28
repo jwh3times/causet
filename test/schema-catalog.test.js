@@ -559,6 +559,11 @@ function scenario() {
     "--kind", "agent", "--for", "VCS Lab Schema Catalog Test", "--local", "operation-log", "HEAD~1", "--json")));
   keep("native-op-log", JSON.parse(native(path.join(parent, "native"), "op", "log", "--json")));
   keep("native-op-show", JSON.parse(native(path.join(parent, "native"), "op", "show", "--json")));
+  // Undo and restore (#425): each prints the operation it wrote.
+  const actor = ["--actor", "claude-opus-5-5", "--kind", "agent"];
+  keep("native-op-undo", JSON.parse(native(path.join(parent, "native"), "op", "undo", ...actor, "--json")));
+  keep("native-op-restore", JSON.parse(native(path.join(parent, "native"), "op", "restore", ...actor,
+    captured.outputs.get("native-branch-write").id, "--json")));
 
   // Every published note record, and one raw note container.
   captured.noteRecords = vlabJson(repo, "receipts", "--json");
@@ -618,6 +623,8 @@ test("live CLI records and outputs match their catalog documents", { timeout: 60
     ["causet.operation/v1", "native-branch-write"],
     ["causet.operations/v1", "native-op-log"],
     ["causet.operation/v1", "native-op-show"],
+    ["causet.operation/v1", "native-op-undo"],
+    ["causet.operation/v1", "native-op-restore"],
   ];
   for (const [schemaId, outputName] of cases) {
     const value = state.outputs.get(outputName);

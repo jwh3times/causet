@@ -21,4 +21,5 @@ pub mod signature;
 pub mod tag;
 mod text;
 pub mod trailers;
+pub mod undo;
 pub mod verify;
