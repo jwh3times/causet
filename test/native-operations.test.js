@@ -327,8 +327,8 @@ test("a write is refused before it writes anything, each refusal with a register
   refused(["branch", ...ADA, "-d", "-f", "side"], "usage-conflicting-options", /takes neither -f nor --local/);
   refused(["branch", ...ADA, "-l"], "usage-conflicting-options", /takes no option that writes/);
   refused(["branch", ...ADA, "--format=%(refname)", "topic", "main"], "usage-conflicting-options", /--format formats a listing/);
-  refused(["op"], "usage-missing-argument", /takes log or show/);
-  refused(["op", "undo"], "usage-unknown-command", /no subcommand 'undo'/);
+  refused(["op"], "usage-missing-argument", /takes log, show, undo or restore/);
+  refused(["op", "redo"], "usage-unknown-command", /no subcommand 'redo'/);
   refused(["op", "log", "--bogus"], "usage-unknown-option", /Unknown option '--bogus' for 'cst op log'/);
   refused(["op", "log", "-n", "x"], "usage-invalid-option-value", /takes a number/);
   refused(["op", "show", "ab"], "invalid-identifier", /at least 4 of its hex digits/);
@@ -535,4 +535,208 @@ test("a store with no operation heads, as an earlier build imported, is refused 
     assert.match(answered.stderr, /before native repositories kept an operation log.*Import the Git repository again into a new directory/s, args.join(" "));
   }
   assert.equal(JSON.parse(cst(history.native, ["branch", "--json"]).stdout).code, "precondition-not-met");
+});
+
+// Undo and restore (#425; ADR-0047 decision 12, operations.md §2.6): each is
+// one operation that follows the current one, and neither rewrites an
+// earlier one.
+
+/** Every operation the log lists, by ID, as `cst op show --json` prints it. */
+function shownOperations(native) {
+  return new Map(opLog(native).map(({ id }) => [id, JSON.stringify(opShow(native, id))]));
+}
+
+function assertEarlierUnchanged(native, before) {
+  const after = shownOperations(native);
+  for (const [id, shown] of before) {
+    assert.equal(after.get(id), shown, `operation ${id} is as it was`);
+  }
+  assert.equal(after.size, before.size + 1, "one operation was added");
+}
+
+test("cst op undo reverses a branch move, a deletion and a creation, each as an operation of its own, and undoing an undo redoes it", () => {
+  const history = makeHistory();
+  const short = (id) => id.slice(0, 12);
+  const main = history.nativeOf("main");
+  const side = history.nativeOf("side");
+  const steps = [
+    { write: ["-f", "main", "side"], said: `Moved branch main from ${short(side)} to ${short(main)}.`, branches: "main\nside\n", main },
+    { write: ["-d", "side"], said: `Created branch side at ${short(side)}.`, branches: "main\nside\n" },
+    { write: ["topic", "side"], said: `Deleted branch topic (was ${short(side)}).`, branches: "main\nside\n" },
+    { write: ["--local", "side"], said: "Branch side is not local.", branches: "main\nside\n" },
+  ];
+  for (const step of steps) {
+    ok(cst(history.native, ["branch", ...ADA, ...step.write]), step.write.join(" "));
+    const undone = opLog(history.native)[0];
+    const before = shownOperations(history.native);
+    const said = ok(cst(history.native, ["op", "undo", ...ADA, short(undone.id)]), `undo ${step.write.join(" ")}`);
+    const [newest] = opLog(history.native);
+    assert.equal(said, `${step.said}\nOperation ${short(newest.id)}.\n`);
+    assert.deepEqual(newest.parents, [undone.id]);
+    assert.deepEqual(newest.command, ["op", "undo", ...ADA, short(undone.id)]);
+    assert.deepEqual(newest.actor, { actor: "Ada Lovelace <ada@example.com>", kind: "human" });
+    assert.deepEqual(headFiles(history.native), [newest.id]);
+    assertEarlierUnchanged(history.native, before);
+    assert.equal(ok(cst(history.native, ["branch"]), "branch"), step.branches);
+    // The view is the one before the undone write, but for the operation.
+    assert.deepEqual(opShow(history.native).view, opShow(history.native, undone.parents[0]).view);
+    if (step.main) {
+      assert.equal(ok(cst(history.native, ["rev-parse", "main"]), "rev-parse").trim(), step.main);
+    }
+  }
+  // Undo defaults to the current operation, so a second undo undoes the
+  // first: side is local again.
+  const operation = JSON.parse(ok(cst(history.native, ["op", "undo", ...ADA, "--json"]), "undo the undo"));
+  assert.equal(operation.schema, "causet.operation/v1");
+  assert.equal(operation.id, opLog(history.native)[0].id);
+  assert.deepEqual(operation.command, ["op", "undo", ...ADA, "--json"]);
+  assert.equal(operation.view.names.find((name) => name.name === "side").local, true);
+  assert.equal(ok(cst(history.native, ["op", "undo", ...ADA]), "and again").split("\n")[0], "Branch side is not local.");
+  // A local branch deleted and brought back is local again, and said so.
+  ok(cst(history.native, ["branch", ...ADA, "--local", "kept", "main"]), "a local branch");
+  ok(cst(history.native, ["branch", ...ADA, "-d", "kept"]), "delete it");
+  assert.match(ok(cst(history.native, ["op", "undo", ...ADA]), "undo the deletion"),
+    new RegExp(`^Created branch kept at ${short(main)}\\.\nBranch kept is local\\.\nOperation [0-9a-f]{12}\\.\n$`));
+  ok(cst(history.native, ["fsck"]), "fsck");
+});
+
+test("cst op undo reverses an import that added facts, and says when later entries keep them", () => {
+  const history = makeHistory();
+  const commit = (name, model) => {
+    fs.writeFileSync(path.join(history.repo, name), `${name}\n`);
+    history.git("add", "-A");
+    history.original("commit", "-m", name, "--generated-by", model);
+    ok(cst(history.root, ["import", "source", "native"]), `import ${name}`);
+    return opLog(history.native)[0];
+  };
+  const imported = opShow(history.native);
+  const added = commit("c.txt", "claude-sonnet-5-5");
+  const third = ok(cst(history.native, ["rev-parse", "main"]), "rev-parse").trim();
+  assert.notDeepEqual(opShow(history.native).view.shared, imported.view.shared, "the import moved the shared head");
+  assert.match(ok(cst(history.native, ["provenance", third, "--json"]), "provenance"), /claude-sonnet-5-5/);
+  const undo = cst(history.native, ["op", "undo", ...ADA]);
+  assert.equal(undo.status, 0, undo.stderr);
+  assert.equal(undo.stderr, "");
+  assert.match(undo.stdout, /^Moved branch main from [0-9a-f]{12} to [0-9a-f]{12}\.\n/);
+  assert.match(undo.stdout, /\nMoved the shared fact-log heads from [0-9a-f]{12} to [0-9a-f]{12}\.\nOperation [0-9a-f]{12}\.\n$/);
+  // The facts the import added are no longer current, and every name is
+  // back where the first import left it.
+  assert.deepEqual(opShow(history.native).view, imported.view);
+  assert.doesNotMatch(ok(cst(history.native, ["provenance", third, "--json"]), "provenance"), /claude-sonnet-5-5/);
+  // Undoing the undo, then importing a later note, which builds on the
+  // undone import's entry: undoing that import again keeps its facts, and
+  // says so.
+  const redo = cst(history.native, ["op", "undo", ...ADA]);
+  assert.equal(redo.status, 0, redo.stderr);
+  assert.equal(redo.stderr, "", "the undo moved the chain back, so undoing it keeps no fact it added");
+  assert.match(ok(cst(history.native, ["provenance", third, "--json"]), "provenance"), /claude-sonnet-5-5/);
+  commit("d.txt", "claude-haiku-5-5");
+  const kept = cst(history.native, ["op", "undo", ...ADA, added.id.slice(0, 8)]);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(kept.stderr, `warning: the shared facts operation ${added.id.slice(0, 12)} added stay current: entries written since build on them\n`);
+  assert.match(ok(cst(history.native, ["provenance", third, "--json"]), "provenance"), /claude-sonnet-5-5/);
+  ok(cst(history.native, ["fsck"]), "fsck");
+});
+
+test("cst op undo of an operation whose names were moved again since conflicts them, and cst branch chooses", () => {
+  const history = makeHistory();
+  const short = (id) => id.slice(0, 12);
+  const side = history.nativeOf("side");
+  const main = history.nativeOf("main");
+  ok(cst(history.native, ["branch", ...ADA, "topic", "side"]), "topic");
+  ok(cst(history.native, ["branch", ...ADA, "-f", "topic", "main"]), "move topic");
+  const moved = opLog(history.native)[0];
+  ok(cst(history.native, ["branch", ...ADA, "-d", "topic"]), "delete topic");
+  // Undoing the move: topic was deleted since, so it names the current
+  // view's side, absent, and the one before the move, side's commit.
+  const said = ok(cst(history.native, ["op", "undo", ...ADA, moved.id]), "undo the move");
+  assert.match(said, new RegExp(`^Conflicted branch topic: absent, ${short(side)}\\.\nOperation [0-9a-f]{12}\\.\n$`));
+  assert.equal(ok(cst(history.native, ["branch"]), "branch"), `main\nside\ntopic (conflicted: absent, ${short(side)})\n`);
+  const topic = opShow(history.native).view.names.find((name) => name.name === "topic");
+  assert.deepEqual(topic.conflicted, { adds: [null, { object: side, type: "commit" }], removes: [{ object: main, type: "commit" }] });
+  // Restoring the move's view resolves it, and undoing that restore
+  // conflicts it again.
+  assert.match(ok(cst(history.native, ["op", "restore", ...ADA, moved.id]), "restore the move"),
+    new RegExp(`^Resolved branch topic \\(conflicted: absent, ${short(side)}\\) to ${short(main)}\\.\nOperation `));
+  assert.match(ok(cst(history.native, ["op", "undo", ...ADA]), "undo the restore"), new RegExp(`^Conflicted branch topic: absent, ${short(side)}\\.\n`));
+  ok(cst(history.native, ["branch", ...ADA, "-f", "topic", "side"]), "choose a side");
+  assert.equal(ok(cst(history.native, ["branch"]), "branch"), "main\nside\ntopic\n");
+  // A name the undone operation never touched stays as it is now.
+  ok(cst(history.native, ["branch", ...ADA, "one", "side"]), "one");
+  const created = opLog(history.native)[0];
+  ok(cst(history.native, ["branch", ...ADA, "-f", "main", "side"]), "move main");
+  ok(cst(history.native, ["op", "undo", ...ADA, created.id]), "undo one");
+  assert.equal(ok(cst(history.native, ["rev-parse", "main"]), "rev-parse").trim(), side);
+  assert.equal(ok(cst(history.native, ["branch"]), "branch"), "main\nside\ntopic\n");
+});
+
+test("cst op restore returns every name and the fact log's heads to a named operation's view, as one more operation", () => {
+  const history = makeHistory();
+  const short = (id) => id.slice(0, 12);
+  const imported = opShow(history.native);
+  ok(cst(history.native, ["branch", ...ADA, "topic", "side"]), "topic");
+  ok(cst(history.native, ["branch", ...ADA, "-f", "main", "side"]), "move main");
+  ok(cst(history.native, ["branch", ...ADA, "--local", "topic"]), "mark topic");
+  const before = shownOperations(history.native);
+  const said = ok(cst(history.native, ["op", "restore", ...ADA, imported.id.slice(0, 6)]), "restore");
+  const [newest, previous] = opLog(history.native);
+  assert.equal(said, `Moved branch main from ${short(history.nativeOf("side"))} to ${short(history.nativeOf("main"))}.\nDeleted branch topic (was ${short(history.nativeOf("side"))}).\nOperation ${short(newest.id)}.\n`);
+  assert.deepEqual(newest.parents, [previous.id]);
+  assert.deepEqual(newest.command, ["op", "restore", ...ADA, imported.id.slice(0, 6)]);
+  assertEarlierUnchanged(history.native, before);
+  assert.deepEqual(opShow(history.native).view, imported.view);
+  // Restoring the view the clone already has writes nothing, and says so;
+  // with --json it prints the current operation, which holds that view.
+  const again = ok(cst(history.native, ["op", "restore", ...ADA, imported.id]), "restore again");
+  assert.equal(again, `The current view is already operation ${short(imported.id)}'s, so no operation was written.\n`);
+  assert.equal(JSON.parse(ok(cst(history.native, ["op", "restore", ...ADA, imported.id, "--json"]), "restore --json")).id, newest.id);
+  const nothing = ok(cst(history.native, ["op", "undo", ...ADA, previous.id]), "undo what the restore already undid");
+  assert.equal(nothing, `Nothing to undo: the current view already leaves operation ${short(previous.id)}'s change undone, so no operation was written.\n`);
+  assert.equal(opLog(history.native).length, before.size + 1);
+});
+
+test("cst op undo and cst op restore are refused before they write anything, each refusal with a registered code", () => {
+  const history = makeHistory();
+  const [imported] = headFiles(history.native);
+  refusedWith(history.native, ["op", "undo", ...ADA, imported], "precondition-not-met", /made this store, so undoing it would leave no name/);
+  refusedWith(history.native, ["op", "undo"], "usage-missing-argument", /no actor was declared/);
+  refusedWith(history.native, ["op", "restore", ...ADA], "usage-missing-argument", /cst op restore takes the operation/);
+  refusedWith(history.native, ["op", "restore", ...ADA, imported, imported], "usage-conflicting-options", /takes one operation/);
+  refusedWith(history.native, ["op", "undo", ...ADA, "--bogus"], "usage-unknown-option", /Unknown option '--bogus' for 'cst op undo'/);
+  refusedWith(history.native, ["op", "undo", ...ADA, "ab"], "invalid-identifier", /at least 4 of its hex digits/);
+  // The original renames the branch HEAD names: undoing that import, or
+  // restoring the first, would leave HEAD naming a branch the view lacks.
+  history.git("branch", "-m", "main", "trunk");
+  ok(cst(history.root, ["import", "source", "native"]), "re-import");
+  refusedWith(history.native, ["op", "undo", ...ADA], "no-match", /HEAD names the branch 'trunk', which this would delete/);
+  refusedWith(history.native, ["op", "restore", ...ADA, imported], "no-match", /HEAD names the branch 'trunk', which this would delete/);
+  // Two current heads: no current operation to undo by default.
+  concurrently(history.native, ["one", "trunk"], ["two", "trunk"]);
+  refusedWith(history.native, ["op", "undo", ...ADA], "ambiguous-match", /This clone has 2 current operations, .* name one with cst op undo <operation>\./);
+  assert.equal(opLog(history.native).length, 4, "no refusal added an operation");
+});
+
+test("with several current heads, an undo that changes nothing still writes the operation that merges them", () => {
+  const history = makeHistory();
+  ok(cst(history.native, ["branch", ...ADA, "temp", "main"]), "temp");
+  const created = opLog(history.native)[0];
+  // One writer deletes temp while another creates other: their merge holds
+  // no temp, so undoing temp's creation changes nothing in it.
+  const both = concurrently(history.native, ["-d", "temp"], ["other", "main"]).sort();
+  const said = ok(cst(history.native, ["op", "undo", ...ADA, created.id]), "undo the creation");
+  const [newest] = opLog(history.native);
+  assert.equal(said, `Operation ${newest.id.slice(0, 12)}.\n`);
+  assert.deepEqual(newest.parents, both);
+  assert.deepEqual(headFiles(history.native), [newest.id]);
+  assert.equal(ok(cst(history.native, ["branch"]), "branch"), "main\nother\nside\n");
+});
+
+test("a HEAD that names a branch the view never held blocks no undo or restore", () => {
+  const history = makeHistory();
+  history.git("symbolic-ref", "HEAD", "refs/heads/unborn");
+  ok(cst(history.root, ["import", "source", "native"]), "import a HEAD that names no branch");
+  const [imported] = headFiles(history.native);
+  ok(cst(history.native, ["branch", ...ADA, "topic", "side"]), "topic");
+  assert.match(ok(cst(history.native, ["op", "undo", ...ADA]), "undo"), /^Deleted branch topic /);
+  assert.match(ok(cst(history.native, ["op", "restore", ...ADA, imported]), "restore"), /^The current view is already operation /);
 });

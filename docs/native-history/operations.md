@@ -37,6 +37,10 @@ A **name** is a kind and a name within it, and a value:
 | tag | `02` | `v1` | `cst tag`, and import |
 | remote-tracking | `03` | `origin/main` | import only, until N5 defines remotes |
 
+`cst op undo` and `cst op restore` (§2.6) also write names of every kind:
+they put a view back, remote-tracking names included, as the operation they
+undo or restore left them.
+
 A branch may be **local**: N5 never sends a local branch unless asked
 (decision 9). Only a branch is local.
 
@@ -221,6 +225,75 @@ naming them. `--json` prints
   `--no-replace-objects`
   ([commits.md §7.1](commits.md#71-what-native-history-does-not-carry)).
 
+### 2.6 Undoing and restoring
+
+`cst op undo [<operation>]` and `cst op restore <operation>` are cst's own
+writes over the operation log (ADR-0047 decision 12, #425). Each writes
+exactly one operation that follows the current heads, as every write does
+(§3.2), so each can itself be undone, and neither changes an earlier
+operation. An operation is named as `cst op show` names one, by a prefix of
+at least 4 hex digits of its ID.
+
+- **`cst op restore <operation>`** writes that operation's view: every name,
+  its local mark, and both chains' heads.
+- **`cst op undo [<operation>]`** reverses that operation's change, the
+  current one by default, refused with several current heads as
+  `cst op show` is (`ambiguous-match`). An operation records only the view
+  it leaves, so its change is the step from the view before it, its parents'
+  merge (§3.3), to its own. The view undo writes is:
+  - **Each name** merged 3-way, as §3.3 merges sides: the base is the
+    undone operation's view, the first side the current view and the second
+    the view before it. So a name nothing has moved since goes back, a name
+    the undone operation left alone stays as it is now, and one moved again
+    since is conflicted, naming where it is now and where it was before,
+    until `cst branch` chooses (§2.4). Its local mark follows the same rule.
+  - **Each chain of the fact log,** whose heads are joined by union and never
+    merged 3-way, takes the current heads, less the undone operation's, with
+    the heads before it, less any that is an ancestor of another. A chain the
+    undone operation left alone stays as it is now. When nothing has built on
+    the entries the undone operation added, its facts are current no more.
+    When entries written since have, they and its facts stay, and undo says
+    so on stderr, for each such chain:
+    `warning: the shared facts operation <id> added stay current: entries written since build on them`,
+    or `the local facts`. The entries it added are those its heads reach
+    and the heads before it do not, so an operation that moved a chain back,
+    as an undo does, added none.
+    Undo writes no entry: retiring those facts would be a write to the fact
+    log, which native fact writes (#426) define.
+
+  Undoing an undo reverses it, so `cst op undo` twice leaves the view it
+  started from.
+- **The actor** is declared as `cst branch`'s is (§2.4), and the command is
+  every argument after the program's name, `op undo …` or `op restore …`.
+- **Output:** a line for each change, as `cst branch` says its own, each
+  name in order of kind, then of name: `Created branch topic at <id>.`,
+  `Moved branch main from <id> to <id>.`, `Deleted tag v1 (was <id>).`,
+  `Resolved branch main (conflicted: …) to <id>.`,
+  `Conflicted branch topic: absent, <id>.`, `Branch topic is local.` and
+  `Branch topic is not local.`;
+  then for each chain whose heads moved
+  `Moved the shared fact-log heads from <ids> to <ids>.`, with `none` for
+  no head; then `Operation <id>.`, IDs to 12 digits. With `--json`, the
+  operation as `cst op show --json` prints it.
+- **Nothing to write.** When the view would be the current one, and one
+  operation, the one current head, holds it, no operation is written: undo
+  prints `Nothing to undo: the current view already leaves operation <id>'s change undone, so no operation was written.`,
+  restore `The current view is already operation <id>'s, so no operation was written.`,
+  and with `--json` each prints the current operation. With several current
+  heads the write is also their merge, so it is written.
+- **Refused:**
+  - undoing an operation with no parent, import's into a new store, whose
+    undoing would leave no name (`precondition-not-met`);
+  - a view without the branch the snapshot's `HEAD` names, which the current
+    view holds, as `cst branch -d` refuses it (`no-match`). A view in which
+    that branch is conflicted is written, as a concurrent write can leave
+    it, and `cst branch -f` chooses (§2.3);
+  - `cst op restore` without an operation (`usage-missing-argument`), and
+    either given more than one (`usage-conflicting-options`);
+  - every other option (`usage-unknown-option`).
+
+  A refusal writes nothing.
+
 ## 3. Operations
 
 ### 3.1 Encoding
@@ -286,8 +359,9 @@ several, the current view is their merge (§3.3), which a reader computes
 without writing anything. The next operation has all of them as parents, and
 its view is that merge with its own change.
 
-Every command reads that view, and every write, `cst branch`'s or import's,
-is that next operation. A store with no `op-heads/`, which a build before the
+Every command reads that view, and every write, `cst branch`'s,
+`cst op undo`'s and `cst op restore`'s (§2.6) or import's, is that next
+operation. A store with no `op-heads/`, which a build before the
 operation log imported, has no current view: it is refused
 (`precondition-not-met`), and is imported again into a new directory, as no
 format compatibility is promised ([README](README.md)). Each writer writes

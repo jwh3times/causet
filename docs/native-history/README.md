@@ -28,7 +28,8 @@ of a re-import (ADR-0047, Constraints).
 - [Names and operations](operations.md): branches, tags and remote-tracking
   names, conflicted names, the operation log and its 3-way merge, which refs
   import makes names, what `cst branch` and `cst tag` list, how `cst branch`
-  writes, what `cst op log` and `cst op show` show, and reachability.
+  writes, what `cst op log` and `cst op show` show, how `cst op undo` and
+  `cst op restore` write, and reachability.
 - [Reading history](reading.md): what `cst log` and `cst show` print, Git's
   `--format` byte for byte, cst's own human output and their JSON documents,
   and what they refuse.

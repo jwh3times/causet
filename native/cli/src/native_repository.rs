@@ -83,6 +83,12 @@ Usage:
   cst op log [-<n>] [--json]                the operation log, newest first
   cst op show [<operation>] [--json]        an operation and the view it left,
                                             the current one by default
+  cst op undo [<operation>] [--json]        reverse an operation's change to the
+                                            names and facts, the current one by
+                                            default, as one more operation
+  cst op restore <operation> [--json]       return to an operation's view, as
+                                            one more operation; both name their
+                                            actor as cst branch does
   cst provenance [<revision>] [--all] [--json]
                                             the declared provenance of commits,
                                             read from the fact log

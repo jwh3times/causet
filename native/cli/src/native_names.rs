@@ -486,14 +486,6 @@ fn held<'a>(repository: &'a Repository, name: &[u8]) -> GitResult<&'a Name> {
     .ok_or_else(|| GitError::new("not-found", format!("No branch named '{}'.", lossy(name))))
 }
 
-/// What a branch held before a write, as human output shows it.
-fn was(name: &Name) -> String {
-  match &name.value {
-    NameValue::Resolved(target) => native_operations::shown_target(target),
-    NameValue::Conflicted { .. } => native_operations::conflicted_sides(name),
-  }
-}
-
 /// `cst branch`'s writes: one operation, whatever it changes.
 fn write_branch(write: Write, args: &[OsString], root: &Path) -> GitResult<i32> {
   let actor = write.actor.actor("branch")?;
@@ -524,10 +516,10 @@ fn write_branch(write: Write, args: &[OsString], root: &Path) -> GitResult<i32> 
           ));
         }
         Some(existing) if existing.resolved().is_none() => {
-          said.push(format!("Resolved branch {} ({}) to {}.", lossy(name), was(existing), short(&commit)));
+          said.push(format!("Resolved branch {} ({}) to {}.", lossy(name), native_operations::was(existing), short(&commit)));
         }
         Some(existing) => {
-          said.push(format!("Moved branch {} from {} to {}.", lossy(name), was(existing), short(&commit)));
+          said.push(format!("Moved branch {} from {} to {}.", lossy(name), native_operations::was(existing), short(&commit)));
         }
         None => said.push(format!("Created branch {} at {}.", lossy(name), short(&commit))),
       }
@@ -553,7 +545,7 @@ fn write_branch(write: Write, args: &[OsString], root: &Path) -> GitResult<i32> 
         if view.name(Kind::Branch, name).is_none() {
           continue;
         }
-        said.push(format!("Deleted branch {} (was {}).", lossy(name), was(existing)));
+        said.push(format!("Deleted branch {} (was {}).", lossy(name), native_operations::was(existing)));
         view = view.without(Kind::Branch, name);
       }
     }

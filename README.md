@@ -982,15 +982,27 @@ or the agent `CAUSET_AGENT` names, and without either the write is refused
 Every command reads the names of the current view, so `main` in a revision
 names where `cst branch -f` moved it, while `HEAD` and every other ref that
 is no name stay the snapshot's. Only import writes tags and
-remote-tracking names yet. `cst op log [-n <n>]` lists the operations, newest first, and
+remote-tracking names yet, besides undoing or restoring an operation, which
+moves names of every kind. `cst op log [-n <n>]` lists the operations, newest first, and
 `cst op show [<operation>]` shows one, the current one by default, with the
 view it left; with `--json` they print the `causet.operations/v1` and
 `causet.operation/v1` documents
 ([reading the operation log](docs/native-history/operations.md#25-reading-the-operation-log)).
+`cst op undo [<operation>]` reverses an operation's change, the current
+one's by default, and `cst op restore <operation>` returns to the view an
+operation left: every name, its local mark and the fact log's heads. Each
+is one more operation, naming its actor as `cst branch` does, so either can
+itself be undone, and neither changes an earlier operation. Undo merges each
+name 3-way, so a name moved again since the undone operation is conflicted,
+and takes the fact log's heads back without writing an entry, warning on
+stderr when entries written since keep the undone operation's facts
+current. With `--json` each prints the operation it wrote, or the current
+one when there was nothing to write
+([undoing and restoring](docs/native-history/operations.md#26-undoing-and-restoring)).
 Writers take no lock, so two that run at once leave two current operations:
 every command reads their merge, `cst op log` marks both `(current)`, `cst op
-show` needs one named, and the next write, a `cst branch` write or an import,
-follows both. A name the two moved apart is conflicted, listed as `main
+show` needs one named, and the next write, a `cst branch` write, an undo, a
+restore or an import, follows both. A name the two moved apart is conflicted, listed as `main
 (conflicted: 0136ed38eb3a, absent)` and left out of `--format` and `cst
 for-each-ref` with a warning; a revision naming it is refused, naming its
 sides, until `cst branch -f` chooses a side or `cst branch -d` deletes it

@@ -231,6 +231,7 @@ rendering at all.
 | `cst show` in a native repository | `causet.show/v1` (experimental, as `cst log`) |
 | `cst branch` and `cst tag` in a native repository | `causet.names/v2` (experimental, as `cst log`); a `cst branch` write prints `causet.operation/v1` |
 | `cst op log` and `cst op show` in a native repository | `causet.operations/v1` and `causet.operation/v1` (experimental, as `cst log`; [operations](../native-history/operations.md#3-operations)) |
+| `cst op undo` and `cst op restore` in a native repository | `causet.operation/v1`, the operation each wrote, or with nothing to write the current one (experimental, as `cst log`; [operations](../native-history/operations.md#26-undoing-and-restoring)) |
 | `cst provenance` and `cst receipts` in a native repository | As in a Git-backed repository, with native IDs where Git's stand (experimental, as `cst log`) |
 | `cst metadata status` and `cst metadata validate` in a native repository | `causet.metadata-status/v1` and `causet.metadata-validation/v1`, with native IDs where Git's stand (experimental, as `cst log`; [facts](../native-history/facts.md#56-the-metadata-inventory)) |
 | `cst workspace forecast` | `causet.forecast/v2` (with `workspaceComparison` populated) |
