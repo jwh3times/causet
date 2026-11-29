@@ -53,8 +53,8 @@ the versioned record of delivered behavior.
   describing everything at once.
 - [Architecture decision records](adr/README.md) — decisions whose constraints
   should survive refactoring.
-- [Brand assets](brand/README.md) — the causet icon in its favicon and app-icon
-  sizes, and how a page links it.
+- [Brand assets](brand/README.md) — the causet icon as an SVG favicon, the
+  raster sizes a page renders from it, and how a page links them.
 
 ## Where future work lives
 

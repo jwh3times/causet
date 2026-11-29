@@ -37,8 +37,9 @@
 - `docs/native-engine.md`, `docs/structured-document-adapters.md` — the optional native reads and
   the structured-document adapter contract. **When:** the native engine's build, fallback or
   qualification changes; an adapter's format or acceptance requirements change.
-- `docs/brand/README.md` — the icon set (`favicon.svg`, `favicon.ico` and the PNG sizes), its
-  colors and how a page links it. **When:** an icon file is added, removed or redrawn.
+- `docs/brand/README.md` — the icon (`favicon.svg`, the only source), its colors, the raster
+  sizes a page renders from it and how a page links them. **When:** the icon is redrawn or an
+  icon file is added or removed.
 - `docs/CONTEXT.md`, `docs/adr/*.md` — the domain glossary and decisions, written by the
   `domain-modeling` skill. `frozen` for this skill: point at them, and report a contradiction
   between an accepted ADR and the code instead of editing either.
