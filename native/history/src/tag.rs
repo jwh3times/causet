@@ -1,5 +1,6 @@
-//! Native tags (commits.md §4): their encoding, and how import derives one
-//! from the preserved Git tag it imports (§5.4).
+//! Native tags (commits.md §4): their encoding, how import derives one
+//! from the preserved Git tag it imports (§5.4), and the message `git tag -m`
+//! writes, which a tag made natively takes (#426).
 
 use crate::actor::{self, Actor, Role};
 use crate::commit::{header_lines, split};
@@ -145,5 +146,70 @@ pub fn derive(payload: &[u8], preserved: NativeId, target: NativeId) -> Tag {
     actors,
     preserved: Some(preserved),
     message: message.to_vec(),
+  }
+}
+
+/// The message `git tag -m` writes for these messages (#426): each `-m`
+/// a paragraph, joined by a blank line, then Git's default cleanup,
+/// `strbuf_stripspace` with `#` as the comment character: every line that
+/// begins with `#` is dropped, trailing whitespace goes, blank lines
+/// collapse into one and leave neither end, and each line kept ends with a
+/// line feed. A message of no lines is empty.
+pub fn message_of(messages: &[Vec<u8>]) -> Vec<u8> {
+  let mut joined: Vec<u8> = Vec::new();
+  for message in messages {
+    if !joined.is_empty() {
+      joined.extend_from_slice(b"\n\n");
+    }
+    joined.extend_from_slice(message);
+  }
+  let mut out = Vec::with_capacity(joined.len() + 1);
+  let mut empties = 0;
+  for line in joined.split_inclusive(|&byte| byte == b'\n') {
+    if line.starts_with(b"#") {
+      continue;
+    }
+    // Git's `isspace`: space, tab, line feed and carriage return.
+    let kept = line
+      .iter()
+      .rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+      .map_or(&line[..0], |last| &line[..=last]);
+    if kept.is_empty() {
+      empties += 1;
+      continue;
+    }
+    if empties > 0 && !out.is_empty() {
+      out.push(b'\n');
+    }
+    empties = 0;
+    out.extend_from_slice(kept);
+    out.push(b'\n');
+  }
+  out
+}
+
+#[cfg(test)]
+mod tests {
+  use super::message_of;
+
+  fn of(messages: &[&str]) -> String {
+    let messages: Vec<Vec<u8>> = messages.iter().map(|message| message.as_bytes().to_vec()).collect();
+    String::from_utf8(message_of(&messages)).expect("UTF-8")
+  }
+
+  #[test]
+  fn each_message_is_a_paragraph_and_the_text_is_cleaned_up_as_git_tag_cleans_it() {
+    assert_eq!(of(&["Version 1"]), "Version 1\n");
+    assert_eq!(of(&["a", "b"]), "a\n\nb\n");
+    assert_eq!(of(&["  Version 2  ", "# a comment line", "", "", "tail   "]), "  Version 2\n\ntail\n");
+    assert_eq!(of(&["\n\nfirst\n\n\n\nsecond\r\n\n"]), "first\n\nsecond\n");
+    assert_eq!(of(&["keep # this\n #nor is this a comment"]), "keep # this\n #nor is this a comment\n");
+  }
+
+  #[test]
+  fn a_message_of_no_lines_is_empty() {
+    assert_eq!(of(&[""]), "");
+    assert_eq!(of(&["", "  ", "# only a comment"]), "");
+    assert_eq!(of(&[]), "");
   }
 }

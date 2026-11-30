@@ -649,6 +649,13 @@ fn usage_check(command: &str, parsed: &Parsed, help: &str) -> Option<Failure> {
       "cst provenance declare <commit> --authored-by|--generated-by|--reviewed-by <actor>",
     )
     .or_else(|| declared_kind_check(parsed)),
+    // A review arrives after its commit, so it is a fact of its own: a native
+    // repository's write (ADR-0047 decision 3, #426). Here a commit's
+    // provenance is declared once, review included.
+    "provenance" if positional(0) == Some("review") => Some(failure(
+      "cst provenance review is a native repository's: a Git-backed one declares a commit's provenance once, a review included, with cst provenance declare <commit> --reviewed-by <actor>.",
+      "unsupported-feature",
+    )),
     "init" | "graph" | "provenance" | "receipts" | "capabilities" | "doctor" | "migrate" => None,
     "commit" => require(parsed.truthy("message"), "cst commit -m <message>"),
     "branch" => require(p(0), "cst branch <name> [from]"),

@@ -229,10 +229,11 @@ rendering at all.
 | `cst workspace prune` | `causet.workspace-prune/v1` |
 | `cst log` in a native repository | `causet.log/v1` (experimental, behind `CAUSET_EXPERIMENTAL=native`; ADR-0047 decision 12) |
 | `cst show` in a native repository | `causet.show/v1` (experimental, as `cst log`) |
-| `cst branch` and `cst tag` in a native repository | `causet.names/v2` (experimental, as `cst log`); a `cst branch` write prints `causet.operation/v1` |
+| `cst branch` and `cst tag` in a native repository | `causet.names/v2` (experimental, as `cst log`); a `cst branch` or `cst tag` write prints `causet.operation/v1` |
 | `cst op log` and `cst op show` in a native repository | `causet.operations/v1` and `causet.operation/v1` (experimental, as `cst log`; [operations](../native-history/operations.md#3-operations)) |
 | `cst op undo` and `cst op restore` in a native repository | `causet.operation/v1`, the operation each wrote, or with nothing to write the current one (experimental, as `cst log`; [operations](../native-history/operations.md#26-undoing-and-restoring)) |
 | `cst provenance` and `cst receipts` in a native repository | As in a Git-backed repository, with native IDs where Git's stand (experimental, as `cst log`) |
+| `cst provenance declare` and `cst provenance review` in a native repository | Projection `{commit, changeId, provenance, operation}`: `cst provenance declare`'s, with native IDs, and `operation` the ID of the operation written; always JSON (experimental, as `cst log`; [facts](../native-history/facts.md#44-recording-facts-natively)) |
 | `cst metadata status` and `cst metadata validate` in a native repository | `causet.metadata-status/v1` and `causet.metadata-validation/v1`, with native IDs where Git's stand (experimental, as `cst log`; [facts](../native-history/facts.md#56-the-metadata-inventory)) |
 | `cst workspace forecast` | `causet.forecast/v2` (with `workspaceComparison` populated) |
 | `cst spec index` | Projection `{manifestPath, manifest, changes, entityCount, cacheHit, cacheMode, contentRead, written, ...}`; `--all` wraps per-file results in a summary projection |
