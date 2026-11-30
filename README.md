@@ -1657,8 +1657,9 @@ forecast engine forced (`CAUSET_FORECAST_ENGINE=worktree` and
 `CAUSET_FORECAST_ENGINE=merge-tree`) because the default engine differs by
 platform, and with `CAUSET_ENGINE=native`, which refuses any repository read
 that does not pass through the engine seam. The GitHub Actions workflow in
-`.github/workflows/ci.yml` runs static checks for every PR and main push,
-with the default suite on Ubuntu and Windows for code PRs and on Ubuntu
-for main. Known documentation-only changes run static checks. The full matrix
-remains available by manual dispatch for release and high-risk platform
-qualification; see [Continuous integration](docs/testing.md#continuous-integration).
+`.github/workflows/ci.yml` runs static checks for every PR and main push. A
+code change also runs a selection of suite modes that depends on what it
+touches; known documentation-only changes run static checks only. The
+full matrix remains available by manual dispatch for release and high-risk
+platform qualification. [Continuous integration](docs/testing.md#continuous-integration)
+lists which modes run when.

@@ -155,9 +155,12 @@ becomes stable (`promote.yml`) and publishing npm by hand are the owner's decisi
 When asked for the npm publish command, give `scripts/publish-npm.ps1` after `npm login`, never
 `npm publish` in a checkout.
 
-- The sha256 and reftable suite modes run only on manual dispatch and in `promote.yml`, never in
-  PR CI, so a test added since the last full run can fail a promotion. For a change that adds tests
-  touching object ids or refs, run those modes locally or dispatch `ci.yml` before landing.
+- PR CI runs the SHA-256 suite mode on Ubuntu only, and only for a change under `native/`, `test/`
+  or `test-support/`. The reftable mode, and SHA-256 on Windows, run only on manual dispatch and in
+  `promote.yml` ([Continuous integration](../testing.md#continuous-integration)). So a test added
+  since the last full run can still fail a promotion. Before landing a change that adds tests
+  touching object ids or refs, run those modes locally or dispatch `ci.yml`. Reftable needs Git
+  2.45 or later.
 - `gh run view --log-failed` refuses while a run is still in progress. Read a finished job's log
   with `gh api --allow-escape-sequences repos/jwh3times/causet/actions/jobs/<job id>/logs`. Without
   the flag, gh prints only a refusal when the log contains terminal escape sequences.

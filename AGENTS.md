@@ -48,7 +48,11 @@ no npm dependencies.
 - `npm run test:docs` checks local Markdown links and anchors, and that the
   doc map in `docs/agents/docs.md` lists every document.
 - `.github/workflows/ci.yml` runs static checks on every PR and push to `main`.
-  Code PRs add the default suite on Ubuntu and Windows; main adds Ubuntu only.
+  Code PRs add the default suite on Ubuntu and Windows. A change under
+  `native/`, `test/` or `test-support/` also adds the native-kind mode on
+  both platforms and the SHA-256 mode on Ubuntu. Main runs the same selection
+  on Ubuntu only, without SHA-256. `scripts/ci-plan.mjs` decides it; the table
+  is in [Continuous integration](docs/testing.md#continuous-integration).
   Known documentation-only changes omit suites. Manual dispatch runs every
   mode on both platforms plus the Node 24 floor; use it for high-risk
   platform qualification as described in `docs/testing.md`, and
@@ -92,7 +96,8 @@ no npm dependencies.
 - `.github/workflows/promote.yml` makes a released version the stable one:
   `gh workflow run promote.yml -f version=<x.y.z>` runs every release gate on
   that version's tag by calling `ci.yml`, `release-gates.yml` and
-  `release.yml`, then moves npm's `latest` and the GitHub latest release.
+  `release.yml`, then moves the GitHub latest release and, when
+  `NPM_PUBLISH` is `true`, npm's `latest`.
   There is no release-preparation branch.
 - While `NPM_PUBLISH` is `false` (#139), npm is published by hand with
   `pwsh -File scripts/publish-npm.ps1 -Version <x.y.z>`, which publishes the
