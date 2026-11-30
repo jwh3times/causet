@@ -3,7 +3,8 @@
  * histories generated from a seed (`test-support/generated-histories.js`),
  * history n holding case n of N1's list, and every N1 check on each
  * (`test-support/generated-history-check.js`): equality, the reconstruction
- * check, and both import checks. The histories are checked by shards, Node
+ * check, and both import checks, and of each stage's records, the Git-backed
+ * `cst metadata validate` (#427). The histories are checked by shards, Node
  * processes of their own, as many as the host has cores.
  *
  * By default the suite checks one history per case. `CAUSET_GENERATED_HISTORIES=<n>`
@@ -30,6 +31,7 @@ import {
   CASES, MALFORMED, REF_CASES, REFTABLE_CASES, corpusReport, history, reftableReason, reftableUnsupported, refStorageOf,
   skipReason,
 } from "../test-support/generated-histories.js";
+import { validateRecords } from "../test-support/generated-history-check.js";
 
 const SEED = process.env.CAUSET_GENERATED_SEED || "causet-n1";
 const COUNT = Number(process.env.CAUSET_GENERATED_HISTORIES || CASES.length);
@@ -65,7 +67,8 @@ function git(cwd, args) {
 
 /**
  * What a history is, as Git reads it: its refs, HEAD and objects. HEAD is
- * Git's answer, since a reftable repository's HEAD file is only a stub.
+ * Git's answer, since a reftable repository's HEAD file is only a stub. The
+ * dispositions a history's records hold beside Git are part of it too.
  */
 function shape(repository) {
   const read = (args) => {
@@ -78,6 +81,10 @@ function shape(repository) {
     refs: read(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]),
     head: symbolic.status === 0 ? `ref: ${symbolic.stdout.toString("latin1")}` : read(["rev-parse", "--verify", "HEAD"]),
     objects: read(["cat-file", "--batch-all-objects", "--batch-check"]),
+    dispositions: ["causet", "vcs-lab"].map((runtime) => {
+      const file = path.join(repository, runtime, "dispositions.json");
+      return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+    }),
   };
 }
 
@@ -101,9 +108,11 @@ test("a seed generates the same histories every time, and another seed others", 
     await made.advance();
     return { first, second: shape(made.path) };
   };
-  // A few histories, and those of the cases of refs: the digests below hold
-  // the corpus to every host's.
-  for (const index of [0, 1, 2, 3, 4, 5, ...REF_CASES.map((each) => CASES.indexOf(each))]) {
+  // A few histories, those of the cases of refs, and those whose records
+  // keep dispositions or the legacy names: the digests below hold the
+  // corpus to every host's.
+  const named = [...REF_CASES, "disposition", "quarantined-record", "legacy-names"];
+  for (const index of [0, 1, 2, 3, 4, 5, ...named.map((each) => CASES.indexOf(each))]) {
     const skip = await skipReason({ seed: SEED, index, env: testEnv });
     await t.test(`history ${index}`, { skip: skip ?? false }, async () => {
       const one = await generated(SEED, index, `${index}-one`);
@@ -124,8 +133,8 @@ test("a seed generates the same histories every time, and another seed others", 
  * Git skips the reftable histories still checks the files histories' digest.
  */
 const CORPUS_DIGESTS = {
-  files: "c37b6e2bbb5ab010c4b01ad36080b40557e639aad016ef44630f932b5728c917",
-  reftable: "623398907eed384b1bd717aa5b1086e5f10abb11318b081a13bb7c6ffec3bdb5",
+  files: "251873e0752a7a61f0a1f973bc67e1b266897d2e69254b0fb978fd4dd5e87a83",
+  reftable: "beb6c4c31087b8cc0c5080da9b06fb5d1596f3eafb25c01aabc2be39320fdf84",
 };
 
 for (const refStorage of ["files", "reftable"]) {
@@ -168,6 +177,24 @@ test("history n holds case n of the list, so a corpus of one history per case ho
   }
   assert.deepEqual(CASES.filter((each) => !held.has(each) && !unmade.includes(each)), []);
   assert.ok(MALFORMED.every((kind) => held.has(`malformed:${kind}`)));
+}));
+
+test("the records check fails a history whose validation differs from what its generator meant", () => inScratch(async (root) => {
+  const made = history({ directory: path.join(root, "source"), seed: SEED, index: CASES.indexOf("quarantined-record"), env: testEnv });
+  await made.generate();
+  const disputed = made.diagnostics.find(({ code }) => code === "parked-record-conflict");
+  assert.ok(disputed, `the history disputes no record: ${JSON.stringify(made.diagnostics)}`);
+  const meaning = (diagnostics) => ({ path: made.path, cases: made.cases, diagnostics });
+  const check = (stage, diagnostics) => validateRecords({ made: meaning(diagnostics), root, env: testEnv, stage });
+  assert.deepEqual(await check("as-made", made.diagnostics), []);
+  // A diagnostic validate gives that the generator did not mean.
+  const unmeant = await check("unmeant", made.diagnostics.filter((each) => each !== disputed));
+  assert.equal(unmeant.length, 1, JSON.stringify(unmeant));
+  assert.match(unmeant[0], new RegExp(`reports \\[.*"parked-record-conflict ${disputed.subject}".*\\], where the generator made`));
+  // A diagnostic the generator meant that validate does not give.
+  const unseen = await check("unseen", [...made.diagnostics, { code: "record-id-conflict", subject: "prov_unseen" }]);
+  assert.equal(unseen.length, 1, JSON.stringify(unseen));
+  assert.match(unseen[0], /where the generator made \[.*"record-id-conflict prov_unseen".*\]$/);
 }));
 
 const CHECK = fileURLToPath(new URL("../test-support/generated-history-check.js", import.meta.url));

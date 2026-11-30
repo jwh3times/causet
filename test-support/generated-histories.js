@@ -17,6 +17,8 @@
  * second stage adds commits and rewrites a branch from an earlier commit, so
  * an import into the first stage's copy keeps what the new history no longer
  * reaches; it may also delete a ref, add a tag and prune what no ref reaches.
+ * Now and then a history also carries cst's records, from a stream of their
+ * own (`generated-records.js`, #427), in both stages.
  *
  * Refs are named in ASCII, in UTF-8 and in bytes that are not UTF-8, and a
  * history's refs are stored as files or in the reftable format (#334). Names
@@ -45,6 +47,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { PROCESS_LIMIT, bounded } from "./bounded-process.js";
+import { RECORD_CASES, Records } from "./generated-records.js";
 
 /** The kinds of malformed object a history may hold, each one Git reads. */
 export const MALFORMED = [
@@ -100,9 +103,11 @@ export const CASES = [
   "extra-headers",
   ...MALFORMED.map((kind) => `malformed:${kind}`),
   "large-binary",
-  // These come last, so the histories before them hold the case they held
-  // before.
+  // These come after the cases of ADR-0045 decision 13, so the histories
+  // before them hold the case they held before.
   ...REF_CASES,
+  // cst's records (ADR-0047 decision 17, #427), last for the same reason.
+  ...RECORD_CASES,
 ];
 
 /** The large-binary threshold of storage.md §5.1. */
@@ -296,6 +301,8 @@ class Repository {
     this.pendingHead = null;
     // The refs `readBack` checks, by name: whether Git should list each.
     this.expected = new Map();
+    // The type of each object written, by ID.
+    this.kinds = new Map();
     fs.mkdirSync(path.join(directory, "objects", "info"), { recursive: true });
     fs.mkdirSync(path.join(directory, "objects", "pack"), { recursive: true });
     if (refStorage === "reftable") return;
@@ -331,6 +338,7 @@ class Repository {
   write(type, body) {
     const bytes = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
     const id = crypto.createHash(this.format).update(bytes).digest("hex");
+    this.kinds.set(id, type);
     const directory = path.join(this.path, "objects", id.slice(0, 2));
     const file = path.join(directory, id.slice(2));
     if (!fs.existsSync(file)) {
@@ -494,6 +502,9 @@ class History {
     this.commits = [];
     this.tags = [];
     this.large = null;
+    // cst's records come from a stream of their own, so a history without
+    // them is what it would be without the records layer.
+    this.records = new Records(this, stream(`${seed}/${index}/records`));
   }
 
   name(prefix) {
@@ -692,10 +703,11 @@ class History {
    * A commit of `files` with `parents`, in a form chosen from the seed, or
    * shaped by `quirk` (a malformed kind) and `forms` (cases to make).
    */
-  commit(files, parents, { quirk, forms = [] } = {}) {
+  commit(files, parents, { quirk, forms = [], message: given, plain = false } = {}) {
     const { tree, shaped } = this.treeOf(files, MALFORMED.includes(quirk) ? quirk : undefined);
     if (shaped) this.cases.add(`malformed:${quirk}`);
-    const want = (form, p) => forms.includes(form) || this.random.chance(p);
+    // A plain commit, as cst writes one, has no form the seed would add.
+    const want = (form, p) => forms.includes(form) || (!plain && this.random.chance(p));
     const upper = quirk === "uppercase-ids";
     const lines = [`tree ${upper ? tree.toUpperCase() : tree}`,
       ...parents.map((parent) => `parent ${upper ? parent.toUpperCase() : parent}`)];
@@ -729,8 +741,8 @@ class History {
       lines.push(header(name, signature(this.random, kind)));
       this.cases.add("signed-commit");
     }
-    let message = `${this.random.words(this.random.between(1, 8))}\n`;
-    if (this.random.chance(0.3)) message += `\n${this.random.words(this.random.between(4, 30))}\n`;
+    let message = given ?? `${this.random.words(this.random.between(1, 8))}\n`;
+    if (given === undefined && this.random.chance(0.3)) message += `\n${this.random.words(this.random.between(4, 30))}\n`;
     if (latin) message = `café crème ${message}`;
     let text = `${lines.join("\n")}\n\n${message}`;
     if (quirk === "no-message") {
@@ -779,17 +791,23 @@ class History {
   /** A merge into `into` of `others`: its files, with what the others add. */
   merge(into, others, options = {}) {
     const parents = [this.branches.get(into), ...others.map((other) => this.branches.get(other))];
+    const files = this.merged(parents);
+    if (this.random.chance(0.5)) this.edit(files);
+    const id = this.commit(files, parents, options);
+    this.files.set(id, files);
+    this.branches.set(into, id);
+    return id;
+  }
+
+  /** The files of a merge of `parents`: the first's, with what the others add. */
+  merged(parents) {
     const files = new Map(this.files.get(parents[0]));
     for (const parent of parents.slice(1)) {
       for (const [file, entry] of this.files.get(parent)) {
         if (!files.has(file) && !this.conflicts(files, file)) files.set(file, entry);
       }
     }
-    if (this.random.chance(0.5)) this.edit(files);
-    const id = this.commit(files, parents, options);
-    this.files.set(id, files);
-    this.branches.set(into, id);
-    return id;
+    return files;
   }
 
   /** Whether `file` would sit under a file of `files`, or a file under it. */
@@ -798,6 +816,13 @@ class History {
       if (file.startsWith(`${other}/`) || other.startsWith(`${file}/`)) return true;
     }
     return false;
+  }
+
+  /** Writes `text` to the file at `parts` under the repository's directory. */
+  writeFile(parts, text) {
+    const file = path.join(this.repo.path, ...parts);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
   }
 
   /** A new branch at a commit already made. */
@@ -831,8 +856,9 @@ class History {
   /** Makes sure the history holds `kind`, with a commit or tag of its own. */
   ensure(kind) {
     if (this.cases.has(kind)) return;
-    // How refs are stored and named is the constructor's and `nameRefs`'s.
-    if (REF_CASES.includes(kind)) return;
+    // How refs are stored and named is the constructor's and `nameRefs`'s,
+    // and cst's records are the records layer's.
+    if (REF_CASES.includes(kind) || RECORD_CASES.includes(kind)) return;
     const main = "main";
     if (kind === "merge") {
       const side = this.branch(this.branches.get(main));
@@ -953,6 +979,7 @@ class History {
       }
     }
     this.ensure(this.forced);
+    this.records.generate();
     this.writeRefs();
     if (random.chance(0.15)) this.notes();
     if (random.chance(0.1) && this.commits.length > 1) {
@@ -1082,6 +1109,7 @@ class History {
       const name = this.name("v");
       this.repo.ref(`refs/tags/${name}`, this.tag(this.branches.get("main"), "commit", name));
     }
+    for (const ref of this.records.advance()) await this.deletePacked(ref);
     // A branch named outside ASCII may move to main's tip, and such a tag be
     // deleted. No symbolic ref points at a tag, so none is left dangling.
     for (const ref of this.named) {
@@ -1133,6 +1161,13 @@ export function history({ directory, seed, index, env }) {
       return made.repo.refStorage;
     },
     cases: made.cases,
+    /**
+     * The diagnostics `cst metadata validate` reports of the records on
+     * purpose, each `{ code, subject }`, as they stand after the last stage.
+     */
+    get diagnostics() {
+      return made.records.diagnostics;
+    },
     /**
      * After `generate()`, the refs import must refuse, each `{ name, write }`:
      * the bytes of the ref the refusal names, and `write(directory)`, which

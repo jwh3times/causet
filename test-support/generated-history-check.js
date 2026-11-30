@@ -3,6 +3,8 @@
  * (#308, ADR-0044 items 1, 4 and 5), on one history each:
  *
  * - Git reads what was generated, malformed objects included;
+ * - the Git-backed `cst metadata validate` reports of each stage's records
+ *   only what the generator meant it to (#427);
  * - equality: N1's commands on the copy answer as Git does on the original
  *   (`compareCopy`, the comparison of the native-kind mode), after each
  *   stage;
@@ -51,6 +53,43 @@ function run(command, args, { cwd, env }) {
 }
 
 /**
+ * What the Git-backed cst's `metadata validate` reports of the records of
+ * the history `made` at `stage`, beyond the diagnostics its generator made on
+ * purpose (`made.diagnostics`): each problem a line. The history is bare, so
+ * cst reads it through `GIT_DIR`, with an empty directory as its work tree.
+ * The Git-backed cst refuses a history kept under the legacy names until it
+ * is migrated, so such a history is validated on a migrated copy.
+ */
+export async function validateRecords({ made, root, env, stage }) {
+  const work = path.join(root, `validate-${stage}`);
+  fs.mkdirSync(work);
+  let repository = made.path;
+  const inRepository = (args) => run(cstCommand, [...cstPrefix(), ...args],
+    { cwd: work, env: env({ GIT_DIR: repository, GIT_WORK_TREE: work }) });
+  if (made.cases.has("legacy-names")) {
+    repository = path.join(root, `migrated-${stage}`);
+    fs.cpSync(made.path, repository, { recursive: true });
+    const migrated = await inRepository(["migrate"]);
+    if (migrated.status !== 0) return [`cst migrate of a copy exited ${migrated.status}: ${migrated.stderr}`];
+  }
+  const result = await inRepository(["metadata", "validate", "--json"]);
+  let report;
+  try {
+    report = JSON.parse(result.stdout.toString());
+  } catch {
+    report = null;
+  }
+  // A reply that is not its report, such as an error envelope, is a refusal.
+  if (report?.schema !== "causet.metadata-validation/v1" || !Array.isArray(report.diagnostics)) {
+    return [`cst metadata validate exited ${result.status} without its report: ${result.stdout}${result.stderr}`];
+  }
+  const seen = report.diagnostics.map(({ code, subject }) => `${code} ${subject}`).sort();
+  const meant = made.diagnostics.map(({ code, subject }) => `${code} ${subject}`).sort();
+  if (JSON.stringify(seen) === JSON.stringify(meant)) return [];
+  return [`cst metadata validate of the records reports ${JSON.stringify(seen)}, where the generator made ${JSON.stringify(meant)}`];
+}
+
+/**
  * Checks history `index` of corpus `seed` in a new directory under `base`,
  * removed when it ends. `env` makes the environment of each process.
  * Resolves to the history's cases, format and ref storage and the problems
@@ -80,6 +119,7 @@ export async function checkHistory({ seed, index, env, base = os.tmpdir() }) {
     await made.generate();
     const walked = await run("git", ["rev-list", "--objects", "--all"], { cwd: made.path, env: env({ GIT_NO_REPLACE_OBJECTS: "1" }) });
     assert.equal(walked.status, 0, `git rev-list --objects --all: ${walked.stderr}`);
+    problems.push(...(await validateRecords({ made, root, env, stage: 1 })).map((problem) => `${where("stage 1")}: ${problem}`));
 
     // The second fresh import reads a copy whose objects and refs are packed:
     // a store is the same whatever Git repository holds the history
@@ -99,6 +139,7 @@ export async function checkHistory({ seed, index, env, base = os.tmpdir() }) {
     const before = storeState(first, made.format);
 
     await made.advance();
+    problems.push(...(await validateRecords({ made, root, env, stage: 2 })).map((problem) => `${where("stage 2")}: ${problem}`));
     await cst(root, ["import", made.path, "first"]);
     await cst(root, ["import", made.path, "full"]);
     deltas = sameAsFull({ before, incremental: first, full, format: made.format });

@@ -36,6 +36,7 @@ on:
   pull_request:
     paths:
       - "test-support/generated-histories.js"
+      - "test-support/generated-records.js"
       - "test-support/generated-history-check.js"
       - "test/generated-histories.test.js"
       - "test-support/import-checks.js"
