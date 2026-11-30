@@ -263,8 +263,10 @@ test("cst branch and cst tag refuse what they do not implement with a registered
   refused("branch", ["-lz"], "usage-unknown-option", /Unknown option '-lz'/);
   refused("branch", ["--format=%(HEAD) %(refname)"], "unsupported-feature", /%\(HEAD\) of cst branch/);
   refused("branch", ["--format"], "usage-missing-argument", /requires a value/);
-  refused("tag", ["v2"], "unsupported-feature", /Creating a tag/);
-  for (const args of [["-a", "-m", "x", "v2"], ["-d", "v1"], ["-n"], ["-n3"], ["-s", "v2"], ["--sort=-refname"],
+  // Tag writes are #426's (test/native-writes.test.js).
+  refused("tag", ["v2"], "usage-missing-argument", /needs the object to tag/);
+  refused("tag", ["-a", "-m", "x", "v2", "main"], "usage-missing-argument", /no actor was declared/);
+  for (const args of [["-d", "v1"], ["-n"], ["-n3"], ["-s", "v2"], ["--sort=-refname"],
     ["--contains", "main"], ["-v", "v1"]]) {
     refused("tag", args, "unsupported-feature", unimplemented);
   }

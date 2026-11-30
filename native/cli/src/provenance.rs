@@ -250,6 +250,69 @@ pub fn provenance(parsed: &Parsed, source: &dyn RecordSource, reads: &dyn Commit
 /// concurrent declaration cannot add a second claim.
 pub fn declare(parsed: &Parsed, cwd: &str) -> GitResult<Value> {
   let revision = parsed.positionals.get(1).cloned().unwrap_or_default();
+  let actors = declaration_actors(parsed)?;
+  let commit = engine::resolve_revision(&revision, cwd)?;
+  let change_id = extract_trailer(&engine::commit_message(&commit, cwd)?, "Change-Id");
+  let record = with_notes_lock(cwd, || {
+    refuse_existing(&commit, &Notes::at(cwd))?;
+    let record = provenance_record(&commit, change_id.as_deref(), &actors, "declared", &[])?;
+    append_note(&commit, &record, cwd, &[])?;
+    Ok(record)
+  })?;
+  let mut result = Object::new();
+  result.set("commit", string(&commit));
+  result.set("changeId", change_id.as_deref().map_or(Value::Null, string));
+  result.set("provenance", record);
+  Ok(Value::Object(result))
+}
+
+/// The provenance `commit` already has in `source`, each record as the
+/// source holds it; empty when it has none.
+pub(crate) fn records_of(commit: &str, source: &dyn RecordSource) -> GitResult<Vec<Value>> {
+  Ok(provenance_for(&[commit.to_string()], source)?.into_iter().next().map(|(_, records)| records).unwrap_or_default())
+}
+
+/// Whether a provenance record names `reviewer` in the role `reviewed`,
+/// whether a review or a declaration wrote it: either says the reviewer
+/// reviewed the commit.
+pub(crate) fn names_reviewer(record: &Value, reviewer: &str) -> bool {
+  let Some(Value::Array(actors)) = get(Some(record), "actors") else {
+    return false;
+  };
+  actors.iter().any(|entry| {
+    let member = |name: &str| match get(Some(entry), name) {
+      Some(Value::String(units)) => Some(lossy(units)),
+      _ => None,
+    };
+    member("role").as_deref() == Some("reviewed") && member("actor").as_deref() == Some(reviewer)
+  })
+}
+
+/// Refuses a declaration for a commit that has provenance already, as
+/// `cst provenance declare` refuses one in either kind of repository.
+pub(crate) fn refuse_existing(commit: &str, source: &dyn RecordSource) -> GitResult<()> {
+  let count = records_of(commit, source)?.len();
+  if count == 0 {
+    return Ok(());
+  }
+  Err(
+    GitError::new(
+      "already-exists",
+      format!(
+        "Commit '{commit}' already has {count} provenance record{}.",
+        if count == 1 { "" } else { "s" }
+      ),
+    )
+    .details(format!(
+      "Inspect it with 'cst provenance {commit}'. A declaration is never added beside an existing one: if that record disagrees with the original declaration, keep both as evidence for human review."
+    )),
+  )
+}
+
+/// The actors `cst provenance declare` records: those `--authored-by`,
+/// `--generated-by` and `--reviewed-by` name and `CAUSET_AGENT`, with
+/// `--kind` and `--for` describing the one actor when exactly one is.
+pub(crate) fn declaration_actors(parsed: &Parsed) -> GitResult<Vec<crate::commit::Actor>> {
   let mut actors = declared_actors(parsed)?;
   if actors.is_empty() {
     return Err(
@@ -284,33 +347,7 @@ pub fn declare(parsed: &Parsed, cwd: &str) -> GitResult<Value> {
     actors[0].kind = Some(kind.to_string());
     actors[0].on_behalf_of = parsed.value("for").map(str::to_string);
   }
-  let commit = engine::resolve_revision(&revision, cwd)?;
-  let change_id = extract_trailer(&engine::commit_message(&commit, cwd)?, "Change-Id");
-  let record = with_notes_lock(cwd, || {
-    if let Some((_, records)) = provenance_for(std::slice::from_ref(&commit), &Notes::at(cwd))?.first() {
-      let count = records.len();
-      return Err(
-        GitError::new(
-          "already-exists",
-          format!(
-            "Commit '{commit}' already has {count} provenance record{}.",
-            if count == 1 { "" } else { "s" }
-          ),
-        )
-        .details(format!(
-          "Inspect it with 'cst provenance {commit}'. A declaration is never added beside an existing one: if that record disagrees with the original declaration, keep both as evidence for human review."
-        )),
-      );
-    }
-    let record = provenance_record(&commit, change_id.as_deref(), &actors, "declared", &[])?;
-    append_note(&commit, &record, cwd, &[])?;
-    Ok(record)
-  })?;
-  let mut result = Object::new();
-  result.set("commit", string(&commit));
-  result.set("changeId", change_id.as_deref().map_or(Value::Null, string));
-  result.set("provenance", record);
-  Ok(Value::Object(result))
+  Ok(actors)
 }
 
 /// `for (const actor of record.actors ?? [])`: an array's items, nothing for a

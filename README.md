@@ -979,11 +979,25 @@ moves it, `-d <name>...` deletes branches, and `--local` or `--no-local
 who ran it: `--actor <name>`, with `--kind human|agent` and `--for <name>`,
 or the agent `CAUSET_AGENT` names, and without either the write is refused
 ([writing branches](docs/native-history/operations.md#24-writing-branches)).
+`cst tag <name> <object>` creates a lightweight tag, with `-a` or
+`-m <message>` an annotated one, a native tag whose tagger and actor are the
+operation's, and with `-f` creates or moves it, each one operation naming
+its actor as `cst branch` does
+([writing tags](docs/native-history/operations.md#27-writing-tags)).
 Every command reads the names of the current view, so `main` in a revision
 names where `cst branch -f` moved it, while `HEAD` and every other ref that
-is no name stay the snapshot's. Only import writes tags and
-remote-tracking names yet, besides undoing or restoring an operation, which
-moves names of every kind. `cst op log [-n <n>]` lists the operations, newest first, and
+is no name stay the snapshot's. Only import writes remote-tracking names
+yet, besides undoing or restoring an operation, which moves names of every
+kind, and a re-import moves every name back to the original's.
+`cst provenance declare <commit>` declares a commit's provenance as the
+Git-backed command does, and `cst provenance review <commit>` records a
+review beside the provenance a commit has, its reviewer the actor; each
+writes a provenance fact, one fact-log entry and one operation, names who
+recorded it with `--actor` or `CAUSET_AGENT`, and refuses an operation's ID
+for its commit. A fact recorded natively outlives a re-import, which
+carries it onto the original's facts
+([recording facts natively](docs/native-history/facts.md#44-recording-facts-natively)).
+`cst op log [-n <n>]` lists the operations, newest first, and
 `cst op show [<operation>]` shows one, the current one by default, with the
 view it left; with `--json` they print the `causet.operations/v1` and
 `causet.operation/v1` documents

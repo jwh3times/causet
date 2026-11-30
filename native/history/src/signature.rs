@@ -80,6 +80,19 @@ fn parse(line: &[u8]) -> Option<(Vec<u8>, Vec<u8>, u64, i16)> {
 }
 
 impl Signature {
+  /// A form `00` signature of these fields, as a commit or tag made
+  /// natively has (§2.1); `None` when the rules refuse them: an empty name,
+  /// one that begins or ends with whitespace, a `<`, `>`, line feed or `00`
+  /// in either, or an offset beyond ±99:59.
+  pub fn fields(name: &[u8], email: &[u8], time: u64, offset: i16) -> Option<Signature> {
+    fields_allowed(name, email, offset).then(|| Signature::Fields {
+      name: name.to_vec(),
+      email: email.to_vec(),
+      time,
+      offset,
+    })
+  }
+
   /// The one encoding of an identity line's value: its fields when they are
   /// allowed and write the line back exactly, the line verbatim otherwise.
   pub fn from_line(line: &[u8]) -> Signature {

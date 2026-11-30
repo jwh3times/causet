@@ -307,6 +307,64 @@ At it, the reviewed copy and the parked fact of an unknown version that the
 first entry added are current. The record of §3.5 is retired: still held,
 and no longer current.
 
+### 4.4 Recording facts natively
+
+`cst provenance declare` and `cst provenance review` record provenance facts
+in a native repository (ADR-0047 decisions 3 and 12, #426), behind
+`CAUSET_EXPERIMENTAL=native`. Each writes, in one container:
+
+- **one fact** of state `00`: a `causet.provenance/v1` record, `origin`
+  `declared` and `carriedFrom` empty, attached to a native commit, which is
+  its `commit`, its subject and its one name. Its `changeId` is the native
+  commit's change ([commits.md §3](commits.md#3-native-commits)), or null.
+  Its actor is the command's (§2.1);
+- **one shared entry** that adds that fact and retires none, whose parents
+  are the current view's shared heads, with the command's actor and the
+  clock's time at offset `+0000`;
+- **one operation**
+  ([operations.md §3](operations.md#3-operations)) whose view is the
+  current one with that entry as the only shared head.
+
+So `cst op undo` of the write takes the fact out of the current view when
+nothing has been written on the fact log since; when entries written since
+build on its entry, the fact stays current and undo warns
+([operations.md §2.6](operations.md#26-undoing-and-restoring), #526). A
+re-import keeps the fact current through its carry entry
+([operations.md §4.2](operations.md#42-the-import-operation)). No write
+changes a native commit's ID, as decision 5 has it: a fact is never a field
+of a commit.
+
+- **`cst provenance declare <commit>`** takes what the Git-backed command
+  takes: the record's actors from `--authored-by`, `--generated-by` and
+  `--reviewed-by`, and `CAUSET_AGENT` as a `generated` actor, with `--kind`
+  and `--for` describing the one actor when exactly one is declared. The
+  record is the one the Git-backed command writes, its IDs native. Who
+  records the fact is `--actor <name>`, whose kind is unstated, or without
+  it the agent `CAUSET_AGENT` names; with neither the write is refused
+  (`usage-missing-argument`). A commit that has provenance already is
+  refused (`already-exists`), as the Git-backed command refuses one.
+- **`cst provenance review <commit>`** records a review, which always
+  arrives after its commit (decision 3), so it is written beside any
+  provenance the commit has. The reviewer records it: `--actor <name>`, with
+  `--kind human|agent` and `--for <name>`, or the agent `CAUSET_AGENT`
+  names, as `cst branch` declares its actor
+  ([operations.md §2.4](operations.md#24-writing-branches)). The record's one
+  actor is that reviewer in the role `reviewed`, with its kind and `for`. A
+  commit that a current record already names the same reviewer on, in the
+  role `reviewed`, is refused (`already-exists`), whether a review or a
+  declaration wrote it. In a Git-backed repository the command is refused
+  (`unsupported-feature`), and #525 is its Git-backed form.
+- **What no fact names.** A subject that resolves to an operation, a fact, a
+  fact-log entry, a ref snapshot or an annotation is refused
+  (`invalid-identifier`) before anything is written: a shared fact is
+  exchanged, and nothing exchanged may reach the operation log
+  ([operations.md §7](operations.md#7-verification)). Any other object that
+  is not a commit is refused (`not-found`).
+- **Output:** the document the Git-backed `cst provenance declare` prints,
+  `commit`, `changeId` and `provenance`, its IDs native, with `operation`,
+  the ID of the operation written. A refusal under `--json` is the failure
+  envelope, and writes nothing.
+
 ## 5. Import
 
 ### 5.1 The notes

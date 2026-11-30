@@ -148,7 +148,7 @@ full refs.
   without `-l`, as Git refuses it (`usage-conflicting-options`); `%(HEAD)`,
   because `HEAD` is no name, and every field `cst for-each-ref` does not
   implement, such as `%(subject)`;
-  writing a tag, which #426 builds, and copying or renaming a branch; and
+  deleting a tag, and copying or renaming a branch; and
   Git's other options, such as `-v`, `--sort` and `--contains`
   (`unsupported-feature`); every option Git does not have
   (`usage-unknown-option`).
@@ -258,8 +258,9 @@ at least 4 hex digits of its ID.
     or `the local facts`. The entries it added are those its heads reach
     and the heads before it do not, so an operation that moved a chain back,
     as an undo does, added none.
-    Undo writes no entry: retiring those facts would be a write to the fact
-    log, which native fact writes (#426) define.
+    Undo writes no entry. Native fact writes add facts and never retire one
+    ([facts.md §4.4](facts.md#44-recording-facts-natively)), and whether
+    undo should retire the facts later entries keep is #526's.
 
   Undoing an undo reverses it, so `cst op undo` twice leaves the view it
   started from.
@@ -293,6 +294,55 @@ at least 4 hex digits of its ID.
   - every other option (`usage-unknown-option`).
 
   A refusal writes nothing.
+
+### 2.7 Writing tags
+
+`cst tag` writes tags (ADR-0047 decision 12, #426), each invocation exactly
+one operation (§3.2), as `cst branch` writes branches (§2.4):
+
+- **`cst tag <name> <object>`** creates a lightweight tag: a tag that names
+  the object itself. The object is required, as `cst branch`'s start point
+  is, and may be a commit, a tag, a tree or content, as `git tag` takes one.
+  A tag that exists is refused (`already-exists`).
+- **`-a`, `--annotate` or any `-m <message>`** creates an annotated tag: a
+  native tag ([commits.md §4](commits.md#4-native-tags)), stored in the
+  operation's container, that the name targets. It is made as
+  commits.md §4.2 requires of a tag made natively:
+  - **Its message** is what `git tag` writes for the same `-m` messages:
+    each a paragraph, joined by a blank line, cleaned up as Git's default
+    `strip` mode cleans one, with `#` as the comment character. An empty
+    message is written as an empty message, as Git writes one. `-a` without
+    `-m` is refused (`usage-missing-argument`): nothing opens an editor.
+  - **Its tagger** is the operation's actor in form `00`: `Name <email>`
+    split as Git splits an identity, or the whole actor as the name with an
+    empty email, as `claude-opus-5-5 <>`; at the operation's clock time and
+    offset `+0000`. An actor that is neither is refused
+    (`invalid-identifier`).
+  - **Its one actor** is the operation's, with its kind and `for`, in the
+    role `generated` when it is an agent and `authored` otherwise.
+- **`-f` or `--force`** creates the tag or moves it there; choosing a side
+  of a conflicted tag is that write, as for a branch (§2.4).
+- **The actor** is declared as `cst branch`'s is (§2.4), and the command is
+  every argument after the program's name.
+- **A new name** keeps Git's rules for `refs/tags/<name>`
+  (`git check-ref-format` and `git tag`'s own: not `HEAD`, and not beginning
+  with `-`), and the directory rule of §2.4 among tags
+  (`invalid-identifier`, `already-exists`).
+- **What no name names.** An operation, a fact, a fact-log entry, a ref
+  snapshot or an annotation is refused (`invalid-identifier`), before
+  anything is written: no name may reach the operation log (§7), and the
+  fact log is reached through its heads alone.
+- **Output:** a line for each change, as §2.6 words them, as
+  `Created tag v2 at <id>.` or `Moved tag v2 from <id> to <id>.`, the ID of
+  an annotated tag its native tag's; then `Operation <id>.`. With `--json`,
+  the operation as `cst op show --json` prints it.
+- **Refused:** a write with `-l` or `--format`, and more than a name and an
+  object (`usage-conflicting-options`); deleting a tag, a message from a file
+  or an editor, signing, and Git's other options (`unsupported-feature`);
+  every option Git does not have (`usage-unknown-option`).
+
+A re-import moves a tag written natively back to the original's, as it
+moves every name (§4.2).
 
 ## 3. Operations
 
@@ -493,10 +543,22 @@ objects and before its snapshot, in its container:
 - **Its view's names** are the snapshot's, by §4.1. They replace the names
   the clone had: a branch moved natively since the last import is moved back
   to the original's, as a re-import of a shadow should.
-- **Its shared head** is the notes ref's entry, exactly, or none without a
-  notes ref. The Git-backed reader reads the ref's tip alone, so a notes ref
+- **Its shared head** is the notes ref's entry, or none without a notes
+  ref. The Git-backed reader reads the ref's tip alone, so a notes ref
   rewritten between two imports leaves no earlier tip's facts current
-  (#423). How a fact recorded natively outlives a re-import is #426's.
+  (#423).
+  **A fact recorded natively outlives the import** (#426): when facts that
+  carry an actor, which only a fact recorded natively does
+  ([facts.md §3.2](facts.md#32-the-record)), are current at the current
+  view's shared heads and not at the notes ref's entry, import writes one
+  more shared entry, the **carry entry**, and it is the shared head instead.
+  Its parent is the notes ref's entry, or none without one; it adds those
+  facts, in byte order, and retires none; and it has no actor and no time,
+  as an entry import writes. So the imported facts are current as the
+  Git-backed reader reads them, and beside them every fact the clone
+  recorded since. The carry entry depends on its parent and the facts alone,
+  so an import that finds nothing new writes the same one and leaves the
+  view as it is.
   **Its local head** is the local entry this import wrote
   ([facts.md §5.3](facts.md#53-local-facts)), whose parents are the current
   view's local heads, or those heads when it wrote none; none in a new store
@@ -514,10 +576,12 @@ Adding its head file is import's last step: for an existing store it follows
 the replacement of `snapshot`
 ([objects.md §10](../native-store/objects.md#10-the-cst-directory)), and for
 a new store it precedes the rename of `.cst-import/`. An incremental import
-equals a full one in every object but its operation and its local chain's
+equals a full one in every object but its operation, its local chain's
 entry ([facts.md §5.3](facts.md#53-local-facts)), whose parents record the
-clone's own history, and leaves the view the full one leaves but for the
-local chain's heads, at which the same facts are current. Import into a
+clone's own history, and its carry entry, which records the clone's own
+facts; it leaves the view the full one leaves but for the local chain's
+heads, at which the same facts are current, and the carry entry, at which
+the facts the clone recorded are current too. Import into a
 store with several current heads follows them all, from their merged
 view's local heads, as every write does (§3.2), unless it would leave
 their merged view as it is: then it writes no operation, as above, and the

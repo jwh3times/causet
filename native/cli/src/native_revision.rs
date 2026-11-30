@@ -106,6 +106,15 @@ pub struct Repository {
   tags: OnceCell<Tags>,
 }
 
+/// What a write would make name an object (`Repository::nameable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Namer {
+  /// A branch or tag.
+  Name,
+  /// A fact.
+  Fact,
+}
+
 pub fn unsupported(what: impl std::fmt::Display) -> GitError {
   GitError::new(
     "unsupported-feature",
@@ -452,6 +461,35 @@ impl Repository {
       }
     }
     full.to_vec()
+  }
+
+  /// An object's type, as `object` gives it, refused when it is one no name
+  /// or fact may name (operations.md §7): an operation, which only its
+  /// children and the heads directory name, so that nothing an exchange
+  /// sends reaches the operation log; a fact or a fact-log entry, which the
+  /// fact log alone names; and a snapshot or an annotation, which no command
+  /// names. `shown` is how the command was given it.
+  pub fn nameable(&self, id: &NativeId, shown: &[u8], by: Namer) -> GitResult<Option<Object>> {
+    let kind = self.object(id)?;
+    let refused = match kind {
+      Some(Object::Operation) => "an operation",
+      Some(Object::Fact) => "a fact",
+      Some(Object::FactLogEntry) => "a fact-log entry",
+      Some(Object::Snapshot) => "a ref snapshot",
+      Some(Object::Annotation) => "an annotation",
+      _ => return Ok(kind),
+    };
+    let by = match by {
+      Namer::Name => "name",
+      Namer::Fact => "fact",
+    };
+    Err(GitError::new(
+      "invalid-identifier",
+      format!(
+        "'{}' is {refused}, which no {by} may name (docs/native-history/operations.md §7).",
+        String::from_utf8_lossy(shown)
+      ),
+    ))
   }
 
   /// An object's type, or `None` when the store does not hold it, or holds
