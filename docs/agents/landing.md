@@ -47,7 +47,8 @@ here.
   made from plain `git commit`s carries none: `cst provenance <landing>` shows `entries: []`. More than
   ten landings went out that way before the rule stuck.
 - Give the model id exactly, with no context-window suffix such as `[1m]`.
-- `cst commit` takes only `-m`. Pass a message file as `-m "$(cat <file>)"`.
+- `cst commit` takes its message only from `-m` (there is no `-F`). Pass a message file as
+  `-m "$(cat <file>)"`.
 - Never declare `--reviewed-by` as yourself. A provenance entry is a claim by whoever runs the
   command, and at commit time no review has happened.
 - A throwaway branch that will never be merged, such as one exercising a workflow, uses
@@ -107,11 +108,11 @@ owner says to land:
   land the child. Its earlier CI result still holds when the landing tree equals the reviewed tree.
 - **Pushing from the Windows checkout.** Its `refs/causet/retention` diverged from origin's, so
   until the owner decides, push the notes with `cst git push origin refs/notes/causet`, then
-  `cst push --no-records origin main`. A work branch goes the same way:
-  `cst push --no-records -u origin <branch>`, then the notes. A plain `cst push` there would publish
-  that history, which can't cleanly be taken back. The wiki's step 3 has the details. `cst metadata validate` there
-  reports two `workspace-path-missing` warnings for old `vlab-evidence` paths: they come from that
-  machine's local registry, not the landing.
+  `cst push --no-records origin main`. A work branch goes the same way, the notes first and then
+  `cst push --no-records -u origin <branch>`. A plain `cst push` there would publish that history,
+  which can't cleanly be taken back. The wiki's step 3 has the details. `cst metadata validate`
+  there reports two `workspace-path-missing` warnings for old `vlab-evidence` paths: they come from
+  that machine's local registry, not the landing.
 
 ## After a landing
 

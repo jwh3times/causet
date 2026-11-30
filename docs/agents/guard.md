@@ -14,7 +14,8 @@ tree, `git rm` of a protected path) also read `cst git <arguments>` and `cst <ar
 - `^git commit\b` — records no provenance; commit with
   `cst commit -m "<subject>" --generated-by <model id>` (a throwaway branch uses `cst git commit`).
 - `^git push\b` — carries no records; push with `cst push -u origin <branch>`, or on the Windows
-  checkout `cst push --no-records -u origin <branch>` and then the notes.
+  checkout the notes first (`cst git push origin refs/notes/causet`) and then
+  `cst push --no-records -u origin <branch>`.
 - `^git fetch\b` — brings no records; run `cst fetch origin`.
 - `^git pull\b` — brings no records; run `cst pull --ff-only`.
 - `^git merge(\s|$)` — lands without records; land with `cst merge <branch> --compact -m "<PR title> (#<N>)"`
