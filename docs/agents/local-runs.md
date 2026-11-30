@@ -88,9 +88,10 @@ line per mode to a summary file, and watch that file:
 
 ## Linux evidence from Windows
 
-Docker Desktop is installed. `node:22-alpine3.22` has Git 2.49; `ubuntu:24.04` with
-`ppa:git-core/ppa` and a Node tarball gives current Git. `node:22-trixie`'s Git 2.47 is too old for
-the merge-tree engine.
+Docker Desktop is installed. Use a Node 24 image, the floor in `package.json`.
+`node:24-alpine3.22` ships no Git: `apk add git`, as root before switching to the unprivileged
+user, gives Git 2.49. `ubuntu:24.04` with `ppa:git-core/ppa` and a Node tarball gives current Git.
+`node:24-trixie`'s Git 2.47 is too old for the merge-tree engine.
 
 - `docker run --init`, as the image's unprivileged user with `HOME` set.
 - Clone from a `git bundle` of `HEAD` and carry uncommitted work as a `git diff HEAD --binary`
