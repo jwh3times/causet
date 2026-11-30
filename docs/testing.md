@@ -1586,14 +1586,14 @@ installing the stable release; `npm install @holland-vip/causet@next` and
 gh workflow run promote.yml -f version=<x.y.z>
 ```
 
-`promote.yml` refuses a version with no tag, no published GitHub release or
-no npm package, and one older than the stable release unless
-`-f allow-older=true` (a rollback); the stable release itself is a no-op. It
-then runs the whole release gate against the tag ("Release gate" above),
-which takes as long as the corpora do. Only when every gate passed does it
-move npm's `latest` for every package and make the GitHub release the latest
-one. A failed gate changes nothing public: fix forward, and promote a later
-version.
+`promote.yml` refuses a version with no tag, no published GitHub release or,
+when npm takes part, no npm package, and one older than the stable release
+unless `-f allow-older=true` (a rollback); the stable release itself is a
+no-op. It then runs the whole release gate against the tag ("Release gate"
+above), which takes as long as the corpora do. Only when every gate passed
+does it make the GitHub release the latest one and, when npm takes part, move
+npm's `latest` for every package (see "npm takes part only when…" below). A
+failed gate changes nothing public: fix forward, and promote a later version.
 
 **Starting a release line.** `package.json`'s major and minor on `main` are
 the release line and its build is the floor; landings advance the build. A

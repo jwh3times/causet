@@ -14,5 +14,7 @@ The required `static checks` job's steps, all from the repository root:
 - `git diff --check "$(git mktree </dev/null)" HEAD`
 
 CI-only, since each needs a native build or a multi-engine, multi-OS matrix: the `suite` jobs
-(the native build, parser fuzzing, the Rust unit tests and `npm test` under each engine and session
-mode, on Linux and Windows) and the release gates.
+(the native build, parser fuzzing, the Rust unit tests and `npm test`) and the release gates. A
+pull request runs `npm test` in the modes its change selects
+([Continuous integration](../testing.md#continuous-integration)). The full matrix of engine and
+session modes, on Linux and Windows, runs only on manual dispatch and in `promote.yml`.
