@@ -1015,11 +1015,13 @@ one when there was nothing to write
 ([undoing and restoring](docs/native-history/operations.md#26-undoing-and-restoring)).
 Writers take no lock, so two that run at once leave two current operations:
 every command reads their merge, `cst op log` marks both `(current)`, `cst op
-show` needs one named, and the next write, a `cst branch` write, an undo, a
-restore or an import, follows both. A name the two moved apart is conflicted, listed as `main
+show` needs one named, and the next write, a `cst branch` or `cst tag`
+write, a provenance fact, an undo, a restore or an import, follows both. A
+name the two moved apart is conflicted, listed as `main
 (conflicted: 0136ed38eb3a, absent)` and left out of `--format` and `cst
 for-each-ref` with a warning; a revision naming it is refused, naming its
-sides, until `cst branch -f` chooses a side or `cst branch -d` deletes it
+sides, until `cst branch -f` or `cst tag -f` chooses a side or
+`cst branch -d` deletes the branch
 ([merging concurrent operations](docs/native-history/operations.md#33-merging-concurrent-operations)).
 A native repository imported before the operation log existed has no current
 view: every command but `cst fsck` and `cst import --verify` refuses it, an
@@ -1043,8 +1045,7 @@ Git-backed report from them, Git IDs shown as native IDs and records under
 the current names, and report empty what a native repository does not have:
 tracked specification manifests, the workspace registry and worktree-private
 state ([facts.md §5.6](docs/native-history/facts.md#56-the-metadata-inventory)).
-None of them records a fact yet, so `cst provenance declare` is refused, as
-is every other `cst metadata` command.
+Every other `cst metadata` command is refused.
 `cst fsck` verifies the store: every
 copy of every object in every container, and content absent by promise or by
 policy, which it reports by state rather than as corruption. It also checks

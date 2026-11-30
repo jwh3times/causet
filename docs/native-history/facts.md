@@ -239,9 +239,10 @@ closed under parents.
 
 A reader reads the facts current at both chains' heads in the current view
 (operations.md §3.2). Import's view names the notes ref's entry as the
-shared head, exactly (operations.md §4.2), so a notes ref rewritten between
-two imports leaves its old history's entries held and their facts no longer
-current, as the Git-backed reader reads the new tip alone.
+shared head (operations.md §4.2), or the carry entry on top of it when the
+clone holds facts recorded natively (§4.4), so a notes ref rewritten
+between two imports leaves its old history's entries held and their facts
+no longer current, as the Git-backed reader reads the new tip alone.
 
 The record source hands `cst provenance` and `cst receipts` every current
 fact of state `00` that a note held, one `causet.note/v1` container per
@@ -391,7 +392,9 @@ Import builds the shared chain from the notes history (ADR-0047, decision 8).
   author's actor: no kind, and no actor when that is empty or there is no
   line. **Its time** is the line's time and offset when the line is in form
   `00`, and absent otherwise.
-- **The head** of the shared chain is the notes ref's commit's entry.
+- **The head** of the shared chain is the notes ref's commit's entry, or,
+  in a clone holding facts recorded natively, the carry entry on top of it
+  ([operations.md §4.2](operations.md#42-the-import-operation)).
 
 A notes commit is a carrier commit: it gets an entry, and no native commit
 unless a root reaches it too

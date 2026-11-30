@@ -410,8 +410,9 @@ without writing anything. The next operation has all of them as parents, and
 its view is that merge with its own change.
 
 Every command reads that view, and every write, `cst branch`'s,
-`cst op undo`'s and `cst op restore`'s (§2.6) or import's, is that next
-operation. A store with no `op-heads/`, which a build before the
+`cst tag`'s (§2.7), a provenance fact's
+([facts.md §4.4](facts.md#44-recording-facts-natively)), `cst op undo`'s
+and `cst op restore`'s (§2.6) or import's, is that next operation. A store with no `op-heads/`, which a build before the
 operation log imported, has no current view: it is refused
 (`precondition-not-met`), and is imported again into a new directory, as no
 format compatibility is promised ([README](README.md)). Each writer writes
