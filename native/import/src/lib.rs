@@ -496,9 +496,11 @@ fn write(
 
 impl Importer<'_> {
   /// Stores the import operation (operations.md §4.2): the snapshot's names;
-  /// the notes ref's entry as the shared chain's head, exactly, as the
-  /// Git-backed reader reads the ref's tip alone, so a rewritten notes ref
-  /// leaves no earlier tip's facts current; and the local chain's head: the
+  /// the notes ref's entry as the shared chain's head, as the Git-backed
+  /// reader reads the ref's tip alone, so a rewritten notes ref leaves no
+  /// earlier tip's facts current, or, when the view holds facts recorded
+  /// natively, the entry that carries them onto it (`carried`), stored only
+  /// when the operation is; and the local chain's head: the
   /// entry this import wrote, whose parents are the view's local heads, or
   /// those heads unchanged. No actor, no time, the command `import`, and the
   /// current heads as its parents. Its ID and its parents; `None` when it
@@ -507,11 +509,17 @@ impl Importer<'_> {
   fn operation(
     &mut self,
     snapshot: &Snapshot,
-    notes_entry: Option<NativeId>,
+    notes_entry: Option<facts::NotesChain>,
     local_entry: Option<NativeId>,
   ) -> GitResult<Option<(NativeId, Vec<NativeId>)>> {
     let names = names::from_snapshot(snapshot, |id| self.named_form(id))?;
-    let shared: Vec<NativeId> = notes_entry.into_iter().collect();
+    // The facts recorded natively outlive the import, carried onto the
+    // notes ref's entry by one more, which is then the shared head.
+    let carried = self.carried(notes_entry.as_ref())?;
+    let shared: Vec<NativeId> = match &carried {
+      Some(entry) => vec![entry.id()],
+      None => notes_entry.map(|chain| chain.tip).into_iter().collect(),
+    };
     // Every current head is a parent, whatever the local chain does.
     let parents: Vec<NativeId> = self.current.as_ref().map_or_else(Vec::new, |(heads, _)| heads.clone());
     let local = match (&self.current, local_entry) {
@@ -522,6 +530,9 @@ impl Importer<'_> {
     let view = View { shared, local, names };
     if self.current.as_ref().is_some_and(|(_, current)| *current == view) {
       return Ok(None);
+    }
+    if let Some(entry) = carried {
+      self.store.put_metadata(Type::FactLogEntry, &entry.encode()).map_err(store_error)?;
     }
     let operation = Operation::import(parents.clone(), view);
     let id = self.store.put_metadata(Type::Operation, &operation.encode()).map_err(store_error)?;

@@ -193,10 +193,12 @@ test("import writes one fact-log entry for each notes commit, and a fact for eac
 
 test("cst provenance and cst receipts in a native repository refuse what they do not implement, and need the opt-in", () => {
   const history = makeHistory();
+  // Declaring is a native write (#426, test/native-writes.test.js): it
+  // needs its actor.
   const declared = cst(history.native, ["provenance", "declare", "HEAD", "--authored-by", "A U Thor <author@example.com>", "--json"]);
   assert.equal(declared.status, 1);
-  assert.equal(JSON.parse(declared.stdout).code, "unsupported-feature");
-  assert.match(JSON.parse(declared.stdout).message, /cst provenance declare, which records a fact,/);
+  assert.equal(JSON.parse(declared.stdout).code, "usage-missing-argument");
+  assert.match(JSON.parse(declared.stdout).message, /no actor was declared/);
   const unknown = cst(history.native, ["receipts", "--bogus"]);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /--bogus/);

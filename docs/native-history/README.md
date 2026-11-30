@@ -23,13 +23,15 @@ of a re-import (ADR-0047, Constraints).
   of cst's records, the fact-log entry, which facts a reader uses, how
   import builds the shared chain from the notes and the local chain from the
   disputed copies and dispositions, which facts `cst provenance` and
-  `cst receipts` read (§4.2), and how `cst metadata status` and
-  `cst metadata validate` report them (§5.6).
+  `cst receipts` read (§4.2), how `cst provenance declare` and
+  `cst provenance review` record facts (§4.4), and how `cst metadata status`
+  and `cst metadata validate` report them (§5.6).
 - [Names and operations](operations.md): branches, tags and remote-tracking
   names, conflicted names, the operation log and its 3-way merge, which refs
   import makes names, what `cst branch` and `cst tag` list, how `cst branch`
-  writes, what `cst op log` and `cst op show` show, how `cst op undo` and
-  `cst op restore` write, and reachability.
+  and `cst tag` write, what `cst op log` and `cst op show` show, how
+  `cst op undo` and `cst op restore` write, how a fact recorded natively
+  outlives a re-import (§4.2), and reachability.
 - [Reading history](reading.md): what `cst log` and `cst show` print, Git's
   `--format` byte for byte, cst's own human output and their JSON documents,
   and what they refuse.

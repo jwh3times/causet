@@ -80,6 +80,10 @@ Usage:
                                             or CAUSET_AGENT
   cst tag [--json | --format=<format>] [(-l | --list) [<pattern>...]]
                                             list the tags, as cst branch does
+  cst tag [-f | --force] [-a | --annotate] [-m <message>]... <name> <object>
+                                            create or move a tag, annotated
+                                            with -a or -m, as one operation that
+                                            names its actor as cst branch does
   cst op log [-<n>] [--json]                the operation log, newest first
   cst op show [<operation>] [--json]        an operation and the view it left,
                                             the current one by default
@@ -92,6 +96,15 @@ Usage:
   cst provenance [<revision>] [--all] [--json]
                                             the declared provenance of commits,
                                             read from the fact log
+  cst provenance declare <commit> [--authored-by <actor>]
+                 [--generated-by <actor>] [--reviewed-by <actor>]
+                 [--kind human|agent [--for <actor>]] --actor <name>
+                                            declare a commit's provenance, as a
+                                            fact --actor or CAUSET_AGENT records
+  cst provenance review <commit> --actor <name> [--kind human|agent]
+                 [--for <name>]             record a review of a commit, by the
+                                            actor or CAUSET_AGENT, beside its
+                                            other provenance
   cst receipts [--json]                     every causal record the fact log
                                             holds, as cst receipts lists them
   cst metadata (status | validate [--strict]) [--json]

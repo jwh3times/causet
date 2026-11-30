@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "causet.operation/v1",
   "title": "Native operation",
-  "description": "What cst op show --json, and a cst branch write with --json, print in a native repository (CLI output; native/cli/src/native_operations.rs, ADR-0047 decisions 10 and 12): one operation of the clone's operation log (docs/native-history/operations.md §3), who ran it with what command, and the view it leaves, every name and both fact-log chains' heads. An operation belongs to its clone and is never exchanged.",
+  "description": "What cst op show --json, and a cst branch, cst tag, cst op undo or cst op restore write with --json, print in a native repository (CLI output; native/cli/src/native_operations.rs, ADR-0047 decisions 10 and 12): one operation of the clone's operation log (docs/native-history/operations.md §3), who ran it with what command, and the view it leaves, every name and both fact-log chains' heads. An operation belongs to its clone and is never exchanged.",
   "x-causet-scope": "cli-output",
   "type": "object",
   "required": [

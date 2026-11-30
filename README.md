@@ -979,11 +979,25 @@ moves it, `-d <name>...` deletes branches, and `--local` or `--no-local
 who ran it: `--actor <name>`, with `--kind human|agent` and `--for <name>`,
 or the agent `CAUSET_AGENT` names, and without either the write is refused
 ([writing branches](docs/native-history/operations.md#24-writing-branches)).
+`cst tag <name> <object>` creates a lightweight tag, with `-a` or
+`-m <message>` an annotated one, a native tag whose tagger and actor are the
+operation's, and with `-f` creates or moves it, each one operation naming
+its actor as `cst branch` does
+([writing tags](docs/native-history/operations.md#27-writing-tags)).
 Every command reads the names of the current view, so `main` in a revision
 names where `cst branch -f` moved it, while `HEAD` and every other ref that
-is no name stay the snapshot's. Only import writes tags and
-remote-tracking names yet, besides undoing or restoring an operation, which
-moves names of every kind. `cst op log [-n <n>]` lists the operations, newest first, and
+is no name stay the snapshot's. Only import writes remote-tracking names
+yet, besides undoing or restoring an operation, which moves names of every
+kind, and a re-import moves every name back to the original's.
+`cst provenance declare <commit>` declares a commit's provenance as the
+Git-backed command does, and `cst provenance review <commit>` records a
+review beside the provenance a commit has, its reviewer the actor; each
+writes a provenance fact, one fact-log entry and one operation, names who
+recorded it with `--actor` or `CAUSET_AGENT`, and refuses an operation's ID
+for its commit. A fact recorded natively outlives a re-import, which
+carries it onto the original's facts
+([recording facts natively](docs/native-history/facts.md#44-recording-facts-natively)).
+`cst op log [-n <n>]` lists the operations, newest first, and
 `cst op show [<operation>]` shows one, the current one by default, with the
 view it left; with `--json` they print the `causet.operations/v1` and
 `causet.operation/v1` documents
@@ -1001,11 +1015,13 @@ one when there was nothing to write
 ([undoing and restoring](docs/native-history/operations.md#26-undoing-and-restoring)).
 Writers take no lock, so two that run at once leave two current operations:
 every command reads their merge, `cst op log` marks both `(current)`, `cst op
-show` needs one named, and the next write, a `cst branch` write, an undo, a
-restore or an import, follows both. A name the two moved apart is conflicted, listed as `main
+show` needs one named, and the next write, a `cst branch` or `cst tag`
+write, a provenance fact, an undo, a restore or an import, follows both. A
+name the two moved apart is conflicted, listed as `main
 (conflicted: 0136ed38eb3a, absent)` and left out of `--format` and `cst
 for-each-ref` with a warning; a revision naming it is refused, naming its
-sides, until `cst branch -f` chooses a side or `cst branch -d` deletes it
+sides, until `cst branch -f` or `cst tag -f` chooses a side or
+`cst branch -d` deletes the branch
 ([merging concurrent operations](docs/native-history/operations.md#33-merging-concurrent-operations)).
 A native repository imported before the operation log existed has no current
 view: every command but `cst fsck` and `cst import --verify` refuses it, an
@@ -1029,8 +1045,7 @@ Git-backed report from them, Git IDs shown as native IDs and records under
 the current names, and report empty what a native repository does not have:
 tracked specification manifests, the workspace registry and worktree-private
 state ([facts.md §5.6](docs/native-history/facts.md#56-the-metadata-inventory)).
-None of them records a fact yet, so `cst provenance declare` is refused, as
-is every other `cst metadata` command.
+Every other `cst metadata` command is refused.
 `cst fsck` verifies the store: every
 copy of every object in every container, and content absent by promise or by
 policy, which it reports by state rather than as corruption. It also checks

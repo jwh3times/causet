@@ -81,6 +81,14 @@ pub(crate) struct NotesHistory {
   commits: Vec<NotesCommit>,
 }
 
+/// The shared chain import derived from the notes history: the entry of the
+/// notes ref's commit, the facts current at it, and every entry it holds.
+pub(crate) struct NotesChain {
+  pub(crate) tip: NativeId,
+  pub(crate) current: BTreeSet<NativeId>,
+  pub(crate) entries: HashSet<NativeId>,
+}
+
 impl NotesHistory {
   /// The distinct notes of every commit: what the derivation reads.
   fn distinct(&self) -> Vec<NoteAt> {
@@ -308,8 +316,9 @@ impl Importer<'_> {
   }
 
   /// Writes the shared chain: each notes commit's facts, then its entry,
-  /// parents first. The entry of the notes ref's own commit, the last.
-  pub(crate) fn fact_log(&mut self, history: &NotesHistory) -> GitResult<Option<NativeId>> {
+  /// parents first. The entry of the notes ref's own commit, the last, with
+  /// the facts current at it and every entry the chain holds.
+  pub(crate) fn fact_log(&mut self, history: &NotesHistory) -> GitResult<Option<NotesChain>> {
     let format = self.algorithm.name();
     // The facts of each group of a tree's notes that share an attachment,
     // derived once: they depend on those notes alone, since a record's fact
@@ -394,6 +403,50 @@ impl Importer<'_> {
       let id = self.store.put_metadata(Type::FactLogEntry, body).map_err(store_error)?;
       tip = Some(id);
     }
-    Ok(tip)
+    // The tip's commit is the walk's last, and no commit names it as a
+    // parent, so its state is kept.
+    let current = history.commits.last().and_then(|commit| states.get(&commit.id)).map(State::current).unwrap_or_default();
+    Ok(tip.map(|tip| NotesChain { tip, current, entries: entries.into_values().collect() }))
+  }
+
+  /// The entry that carries the facts recorded natively onto the notes
+  /// ref's (operations.md §4.2): the facts current at the view's shared
+  /// heads that carry an actor, which only a fact recorded natively does
+  /// (facts.md §3.2), less those current at `notes`. It has the notes ref's
+  /// entry as its parent, adds them, and has no actor or time, as an entry
+  /// import writes; `None` when there are none, or no view before.
+  ///
+  /// A view whose shared heads are all entries the notes chain holds, as
+  /// after an import that wrote nothing natively since, holds no fact
+  /// recorded natively, so its chain is not read; otherwise only the facts
+  /// current there and not at `notes` are.
+  pub(crate) fn carried(&self, notes: Option<&NotesChain>) -> GitResult<Option<Entry>> {
+    let (Some(store), Some((_, view))) = (self.store.existing(), &self.current) else {
+      return Ok(None);
+    };
+    if view.shared.iter().all(|head| notes.is_some_and(|chain| chain.entries.contains(head))) {
+      return Ok(None);
+    }
+    let state = State::at(&view.shared, |id| read_entry(store, id)).map_err(store_error)?;
+    let mut adds = Vec::new();
+    for id in state.current() {
+      if notes.is_some_and(|chain| chain.current.contains(&id)) {
+        continue;
+      }
+      if let Fact::Record { actor: Some(_), .. } = Fact::read(store, &id).map_err(store_error)? {
+        adds.push(id);
+      }
+    }
+    if adds.is_empty() {
+      return Ok(None);
+    }
+    Ok(Some(Entry {
+      scope: Scope::Shared,
+      parents: notes.map(|chain| chain.tip).into_iter().collect(),
+      adds,
+      retires: Vec::new(),
+      actor: None,
+      time: None,
+    }))
   }
 }

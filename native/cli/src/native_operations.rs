@@ -139,8 +139,22 @@ pub fn now() -> Time {
 /// With several heads it names them all, and `view` is their merge with its
 /// change (§3.2). Its ID, and the operation.
 pub fn write(repository: &Repository, actor: ActionActor, command: Vec<Vec<u8>>, view: View) -> GitResult<(NativeId, Operation)> {
-  let operation = Operation { parents: repository.heads.clone(), actor: Some(actor), time: Some(now()), command, view };
-  let id = op_log::write(&repository.store.root, &operation, &[]).map_err(store_error)?;
+  write_with(repository, actor, now(), command, view, &[])
+}
+
+/// `write` at `time`, with the objects the view newly names, such as a
+/// native tag or a fact and its entry, stored in the operation's container
+/// before it: they take the operation's time.
+pub fn write_with(
+  repository: &Repository,
+  actor: ActionActor,
+  time: Time,
+  command: Vec<Vec<u8>>,
+  view: View,
+  others: &[(Type, &[u8])],
+) -> GitResult<(NativeId, Operation)> {
+  let operation = Operation { parents: repository.heads.clone(), actor: Some(actor), time: Some(time), command, view };
+  let id = op_log::write(&repository.store.root, &operation, others).map_err(store_error)?;
   Ok((id, operation))
 }
 
@@ -614,7 +628,7 @@ fn write_over_log(write_kind: LogWrite, given: &[OsString], args: &[OsString], r
 /// A line for each change from the view `old` to `new`, as `cst branch`
 /// says its own: each name in order of kind, then of name, then each chain
 /// of the fact log whose heads moved.
-fn changes(old: &View, new: &View) -> Vec<String> {
+pub fn changes(old: &View, new: &View) -> Vec<String> {
   let keys: std::collections::BTreeSet<(Kind, Vec<u8>)> =
     old.names.iter().chain(&new.names).map(|name| (name.kind, name.name.clone())).collect();
   let mut said = Vec::new();

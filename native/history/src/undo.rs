@@ -14,8 +14,9 @@
 //! left alone stays as it is now. When nothing has
 //! built on the entries the operation added, its facts go back; when later
 //! entries have, they and the facts the operation added stay, and the chain
-//! is reported as kept. Undoing writes no entry: retiring the facts would be
-//! a write to the fact log, which is #426's to define.
+//! is reported as kept. Undoing writes no entry: native fact writes only add
+//! (facts.md §4.4), and whether undo should retire the facts later entries
+//! keep is #526's.
 
 use crate::fact_log::{self, Scope};
 use crate::merge;
