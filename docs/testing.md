@@ -339,7 +339,8 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   exception: `git init --ref-format=reftable` makes it, and `git update-ref
   --stdin` writes its refs, symbolic ones included, which needs Git 2.46 or
   later. On an older Git each reftable history is skipped with that reason,
-  never passed (#334). Its `CASES` are ADR-0045's list, then the refs':
+  never passed (#334). Its `CASES` are ADR-0045's list, then the refs', then
+  the records':
   - merges and octopus merges;
   - renames, mode changes, symbolic links and submodule links;
   - empty trees, as a subtree and as a commit's root, and empty files;
@@ -506,12 +507,12 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   snapshot itself.
 
   The suite also generates the first histories of `causet-n1`, one per case,
-  and compares a digest of their refs, `HEAD` and objects after each stage
-  with one pinned in the test: one digest for the files histories, one for
-  the reftable histories, which an older Git skips without changing the
-  other. Each runner thus shows that it generates the corpus every other
-  runner does, and a change to the generator that changes the corpus updates
-  the digests deliberately.
+  and compares a digest of their refs, `HEAD`, objects and the dispositions
+  their records keep beside Git after each stage with one pinned in the
+  test: one digest for the files histories, one for the reftable histories,
+  which an older Git skips without changing the other. Each runner thus
+  shows that it generates the corpus every other runner does, and a change
+  to the generator that changes the corpus updates the digests deliberately.
 - **Shards.** One Node process starts only about a thousand processes a
   second, so the suite checks the histories in shards, one Node process per
   core, each running `generated-history-check.js` as a script on every

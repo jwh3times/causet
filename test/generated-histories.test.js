@@ -127,7 +127,8 @@ test("a seed generates the same histories every time, and another seed others", 
 /**
  * The digests of what the first `CASES.length` histories of `causet-n1`, the
  * corpus CI checks, are after each stage: their refs, HEAD and objects as
- * Git lists them, one digest for the files histories and one for the
+ * Git lists them and the dispositions their records keep beside Git (`shape`),
+ * one digest for the files histories and one for the
  * reftable ones. Every host must generate the same corpus, so a change to
  * the generator that changes it changes these, deliberately. A host whose
  * Git skips the reftable histories still checks the files histories' digest.
