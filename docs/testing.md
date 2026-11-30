@@ -1571,10 +1571,11 @@ to `main`, `release.yml`:
 2. builds and installs that version's set on both runners;
 3. attests the assets and publishes a GitHub prerelease whose notes are the
    section `version.yml` stamped on `main`;
-4. publishes every npm package under `next`, or under `superseded` when a
-   newer landing's build is already `next`, decided just before each
-   publish. Two releases publishing in the same seconds can still leave
-   `next` on the older build until the next landing moves it.
+4. when npm takes part (see "npm takes part only when…" below), publishes
+   every npm package under `next`, or under `superseded` when a newer
+   landing's build is already `next`, decided just before each publish.
+   Two releases publishing in the same seconds can still leave `next` on
+   the older build until the next landing moves it.
 
 `npm install @holland-vip/causet` and the install scripts' default keep
 installing the stable release; `npm install @holland-vip/causet@next` and
