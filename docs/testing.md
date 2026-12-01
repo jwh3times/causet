@@ -339,7 +339,8 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   exception: `git init --ref-format=reftable` makes it, and `git update-ref
   --stdin` writes its refs, symbolic ones included, which needs Git 2.46 or
   later. On an older Git each reftable history is skipped with that reason,
-  never passed (#334). Its `CASES` are ADR-0045's list, then the refs':
+  never passed (#334). Its `CASES` are ADR-0045's list, then the refs', then
+  the records':
   - merges and octopus merges;
   - renames, mode changes, symbolic links and submodule links;
   - empty trees, as a subtree and as a commit's root, and empty files;
@@ -376,7 +377,43 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     final stage, whose import must be refused by that name, with nothing
     written. Such a name reaches Git only on standard input: Windows argv
     cannot carry its bytes, and Git for Windows stores it as a loose file
-    under another name, so a files history never holds one.
+    under another name, so a files history never holds one;
+  - cst's records (ADR-0047 decision 17, #427), which
+    `test-support/generated-records.js` writes as the Git-backed cst's
+    writers shape them, with IDs and times from the seed. They are kept on
+    `refs/notes/causet`, `refs/causet/retention`, the resolution and
+    quarantine refs, and `causet/dispositions.json`:
+    - compact and hard-squash landings, each change of the landed branch
+      with a `Change-Id`, and the provenance its changes declared carried
+      onto the landing, united as cst unites it;
+    - rebases, with each rewritten commit's application and carried
+      provenance and the receipt on the tip;
+    - reconciliations, and one into a work branch that resolves a conflict:
+      its resolution is retained under
+      `refs/causet/resolutions/<signature>/<result blob>`, and the work
+      branch then lands on main. While a branch is out, main only adds
+      files, so no other operation conflicts;
+    - provenance declared after its commit, as `cst provenance declare`
+      writes it;
+    - an incoming copy whose record ID names other content, parked under
+      `refs/causet/quarantine/<lineage>/<record id>`, and a dispute settled
+      by a disposition, keeping the local record or replacing it;
+    - what import parks (facts.md §3.3): notes that are a tree, empty, not
+      JSON, or JSON that is not a container (reason 01); a record of a
+      version no build knows, one its schema refuses, and receipts whose
+      timings hold fractions (02); and a record ID given twice in a note
+      (03);
+    - all of it under the names used before #159 (`refs/notes/vcs-lab`,
+      `refs/vcs-lab/*`, `vcs-lab/dispositions.json` and `vcs-lab.` schema
+      names): the case's own history always holds a landing, a resolution
+      whose dispute stays open through the first stage, and a settled
+      dispute there.
+
+    Each record kind is a case, and the receipts with fractional timings
+    one too (`RECORD_CASES`). The histories of the reftable cases hold a
+    landing, a resolution and disputes too, so the corpus CI checks writes
+    and validates records in reftable storage. Records never dispute or
+    repeat a record import parks already.
 
   As each stage ends, after any pack or prune, every ref named outside ASCII
   and every ref of a reftable history is read back from `git for-each-ref`,
@@ -391,16 +428,39 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   `HEAD`, packed objects and refs, file names in Latin-1, and SHA-256 for
   about a quarter. Beyond the first history per case, about a tenth are
   reftable; refs named in UTF-8 come in about one history in seven, and half
-  the reftable histories have names that are not UTF-8. How a history stores
-  and names its refs is drawn from a stream of its own, so the rest of the
-  history is what it would be without them. Each history has two stages. The
-  second adds commits and rewrites a branch from an earlier commit, so what
-  its old tip reached may be reached no more; it may also delete a ref, add a
-  tag, move a branch or delete a tag named outside ASCII, and prune what no
-  ref reaches.
+  the reftable histories have names that are not UTF-8. A history whose
+  case is a record kind, `reftable` or `non-utf8-ref-name` always carries
+  records, and two in five of the others do: about five histories in eight
+  in all. About one history in twelve keeps its records under the legacy
+  names. How a history stores and names its refs, and its records, are each
+  drawn from a
+  stream of their own, so the rest of the history is what it would be
+  without them. Each history has two stages. The second adds commits and
+  rewrites a branch from an earlier commit, so what its old tip reached may
+  be reached no more; it may also delete a ref, add a tag, move a branch or
+  delete a tag named outside ASCII, and prune what no ref reaches. In a
+  history with records it may also declare provenance late, land a branch,
+  settle open disputes and park another copy. The retention ref reaches each
+  record's attachment and the objects it references, as cst's retention
+  does, and the attachments of notes no record came from too, so a prune
+  keeps them.
 - **What is checked** (`test-support/generated-history-check.js`), for each
   history:
   - Git reads it whole: `git rev-list --objects --all`;
+  - after each stage, the Git-backed `cst metadata validate --json`, run
+    through `GIT_DIR` with an empty work tree, reports exactly the
+    diagnostics the generator made on purpose (`diagnostics` of its
+    history): each disputed record's `parked-record-conflict`, each
+    repeated ID's `record-id-conflict`, `malformed-record` for each note
+    that is a blob but no container and for the record its schema refuses,
+    `unknown-schema` for the unknown version, and `missing-resolution-record`
+    for a resolution's ref whose record is disputed or repeated. A tree as a
+    note gives none: the Git-backed reader reads no note that is not a blob.
+    A history under the legacy names is validated on a copy `cst migrate`
+    migrated, since the Git-backed cst refuses it unmigrated. A reply that is
+    not a `causet.metadata-validation/v1` report fails the history too. So a
+    record the generator wrote wrong by accident fails its history, in any
+    seed;
   - fresh imports of the first stage, one from the history and one from a
     copy of it with packed objects and refs, write byte-identical stores;
   - `cst fsck` on the first stage's import;
@@ -414,7 +474,12 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     entry, whose parents are the copy's own; the facts current in its local
     chain must be the full import's
     ([facts.md §5.3](native-history/facts.md#53-local-facts), #422); then `cst fsck`
-    and `cst import --verify` pass on it.
+    and `cst import --verify` pass on it;
+  - a history under the legacy names is checked again, at each stage, as
+    `cst migrate` leaves a copy of it. Migrate deletes nothing, so the copy
+    holds its records under both sets of names, as every migrated
+    repository does. The copy goes through the import, `cst fsck`,
+    comparison, incremental and `cst import --verify` checks above.
 
   The objects compared are those the history names: everything but content
   that no alias row names. That content is a chunk of a large file, and which
@@ -450,12 +515,12 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   snapshot itself.
 
   The suite also generates the first histories of `causet-n1`, one per case,
-  and compares a digest of their refs, `HEAD` and objects after each stage
-  with one pinned in the test: one digest for the files histories, one for
-  the reftable histories, which an older Git skips without changing the
-  other. Each runner thus shows that it generates the corpus every other
-  runner does, and a change to the generator that changes the corpus updates
-  the digests deliberately.
+  and compares a digest of their refs, `HEAD`, objects and the dispositions
+  their records keep beside Git after each stage with one pinned in the
+  test: one digest for the files histories, one for the reftable histories,
+  which an older Git skips without changing the other. Each runner thus
+  shows that it generates the corpus every other runner does, and a change
+  to the generator that changes the corpus updates the digests deliberately.
 - **Shards.** One Node process starts only about a thousand processes a
   second, so the suite checks the histories in shards, one Node process per
   core, each running `generated-history-check.js` as a script on every
