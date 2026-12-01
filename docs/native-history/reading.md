@@ -41,8 +41,15 @@ empty `tformat:`. A placeholder prints as Git's `pretty.c` prints it:
 - **Unknown:** a placeholder Git does not know prints as Git prints it, `%`
   and all.
 
-An ISO-8859-1 message is re-encoded to UTF-8, as Git re-encodes it. A message
-in bytes that are not UTF-8 prints as it is stored.
+A message in a single-byte encoding is re-encoded to UTF-8, as Git re-encodes
+it: ISO-8859-1 to ISO-8859-10 and ISO-8859-13 to ISO-8859-16, windows-1250
+to 1257 except 1255, and KOI8-R. They go by the names Git's `iconv` knows them by on every host:
+`ISO-8859-<n>`, `ISO8859-<n>` or `ISO_8859-<n>`, `WINDOWS-<n>` or `CP<n>`,
+`KOI8-R`, and ISO-8859-1's other names (`LATIN1`, `L1` and so on). Case does
+not count. When a commit holds a byte its encoding defines nothing for,
+`iconv` refuses it, and Git prints the commit's message and identities as they
+are stored; so does cst. A message in bytes that are not UTF-8 and name no
+encoding prints as it is stored.
 
 ### 2.1 Refused placeholders
 
@@ -61,8 +68,9 @@ terminal:
 | `%<\|(-<n>)` and the like | A column counted back from the terminal's width. |
 | `%C(always,…)` | cst never colours. |
 
-Re-encoding from an encoding other than ISO-8859-1 or UTF-8 is refused when a
-commit needs it. So are padding and wrapping of text that is UTF-8 but not
+Re-encoding from any other encoding is refused when a commit needs it, such as
+Shift JIS, or windows-1255 and 1258, whose `iconv` converters combine
+characters. So are padding and wrapping of text that is UTF-8 but not
 ASCII, because its width needs Git's tables of character widths.
 
 ## 3. `log`

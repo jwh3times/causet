@@ -35,3 +35,10 @@
   does. A tree, a symbolic link or a commit there now gives no fact, so a native copy no longer
   reports a malformed record that the original does not (facts.md §5.2). A tree note and an empty
   blob note had been the same parked fact.
+- **Experimental: native `cst log` and `cst show` re-encode a commit in any common single-byte
+  encoding, as Git does,** where they refused every encoding but UTF-8 and ISO-8859-1. That covers
+  ISO-8859-2 to 10 and 13 to 16, windows-1250 to 1257 except 1255, and KOI8-R, by the names Git's
+  `iconv` knows them by on every host. A commit holding a byte its encoding leaves undefined prints
+  as it is stored, as Git prints it. git/git's iso-8859-8 commit had made `cst log` refuse its
+  history (`docs/native-history/reading.md` §2). A test holds every byte of every table to the host
+  Git, and the tables come from `scripts/generate-charsets.mjs`.

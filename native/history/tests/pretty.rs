@@ -138,6 +138,33 @@ fn ids_print_full_or_abbreviated_and_format_separates_where_tformat_terminates()
 }
 
 #[test]
+fn a_single_byte_encoding_is_re_encoded_and_a_byte_it_leaves_undefined_keeps_every_part_stored() {
+  // ISO-8859-8's `e0 e1` are alef and bet, and its `a1` is undefined.
+  let hebrew = |author: &[u8], encoding: &[u8]| {
+    let mut commit = commit(Some(author), b"C <c@example.com> 0 +0000", b"\xe0\xe1\n");
+    commit.encoding = Some(encoding.to_vec());
+    shown(b"[%an][%s][%e]", &commit).unwrap()
+  };
+  let alef_bet = "\u{5d0}\u{5d1}";
+  for encoding in [&b"ISO-8859-8"[..], b"iso8859-8", b"ISO_8859-8"] {
+    let mut expected = format!("[A][{alef_bet}][").into_bytes();
+    expected.extend_from_slice(encoding);
+    expected.extend_from_slice(b"]\n");
+    assert_eq!(hebrew(b"A <a@example.com> 0 +0000", encoding), expected);
+  }
+  assert_eq!(
+    hebrew(b"A\xa1 <a@example.com> 0 +0000", b"ISO-8859-8"),
+    b"[A\xa1][\xe0\xe1][ISO-8859-8]\n"
+  );
+  // A code page by either of its names: windows-1251's `c0` is А.
+  for encoding in [&b"cp1251"[..], b"WINDOWS-1251"] {
+    let mut cyrillic = commit(None, b"<x@y> 0 +0000", b"\xc0\n");
+    cyrillic.encoding = Some(encoding.to_vec());
+    assert_eq!(shown(b"%s", &cyrillic).unwrap(), "\u{410}\n".as_bytes());
+  }
+}
+
+#[test]
 fn a_message_in_an_encoding_not_implemented_yet_is_refused_as_such() {
   let mut shift_jis = commit(None, b"<x@y> 0 +0000", b"x");
   shift_jis.encoding = Some(b"SHIFT_JIS".to_vec());

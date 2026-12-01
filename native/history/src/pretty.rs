@@ -17,6 +17,7 @@
 //! - padding and wrapping of text that is UTF-8 but not ASCII, whose width
 //!   needs Git's tables of character widths.
 
+use crate::charsets;
 use crate::commit::Commit;
 use crate::date::{DateMode, ident_date};
 use crate::signature::Signature;
@@ -28,7 +29,7 @@ use causet_store::id::NativeId;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure<E> {
   /// It needs what is not implemented yet, such as re-encoding a message
-  /// from an encoding other than ISO-8859-1.
+  /// from an encoding that is not single-byte, such as Shift JIS.
   Unimplemented(String),
   /// Git's `log` dies on it, as on a date before the Unix epoch.
   Fatal(String),
@@ -268,15 +269,26 @@ pub fn identity(line: &[u8]) -> Option<Identity> {
 impl Text {
   fn of(commit: &Commit) -> Result<Text, String> {
     let recode = Recoding::of(commit.encoding.as_deref())?;
-    let line = |signature: &Signature| match signature.line() {
-      Some(line) => recode.apply(until_nul(&line)),
-      None => Vec::new(),
+    let author = commit.author.line();
+    let committer = commit.committer.line();
+    // Git re-encodes the commit's whole buffer at once, past a `00` too, and
+    // when `iconv` refuses a byte anywhere in it, prints every part as it is
+    // stored. Of the buffer's other headers, those the commit keeps only in
+    // its preserved bytes (`gpgsig`, `mergetag`) are not read here.
+    let whole = |recode: &Recoding| {
+      let part = |bytes: &[u8]| recode.apply(bytes).map(|out| until_nul(&out).to_vec());
+      let line = |line: &Option<Vec<u8>>| match line {
+        Some(line) => part(line),
+        None => Some(Vec::new()),
+      };
+      Some(Text {
+        message: part(&commit.message)?,
+        author: line(&author)?,
+        committer: line(&committer)?,
+      })
     };
-    Ok(Text {
-      message: recode.apply(until_nul(&commit.message)),
-      author: line(&commit.author),
-      committer: line(&commit.committer),
-    })
+    let text = whole(&recode).or_else(|| whole(&Recoding::None));
+    Ok(text.expect("a commit's text as it is stored"))
   }
 }
 
@@ -1206,11 +1218,41 @@ fn until_nul(bytes: &[u8]) -> &[u8] {
 
 /// How Git's `logmsg_reencode` turns a commit's text into the output
 /// encoding, UTF-8: not at all when the commit is UTF-8, by its own word or
-/// by default. Of the other encodings only ISO-8859-1 is implemented yet.
+/// by default. Of the other encodings, ISO-8859-1 and the single-byte ones
+/// in `charsets` are implemented, by the names Git's `iconv` knows them by
+/// on every host.
 enum Recoding {
   None,
   Latin1,
+  Table(&'static [u16; 128]),
 }
+
+/// Each single-byte table by its names: the ISO-8859 parts as `ISO-8859-<n>`,
+/// `ISO8859-<n>` and `ISO_8859-<n>`, the Windows code pages as
+/// `WINDOWS-<n>` and `CP<n>`.
+const TABLES: [(&str, &[u16; 128]); 21] = [
+  ("ISO-8859-2", &charsets::ISO_8859_2),
+  ("ISO-8859-3", &charsets::ISO_8859_3),
+  ("ISO-8859-4", &charsets::ISO_8859_4),
+  ("ISO-8859-5", &charsets::ISO_8859_5),
+  ("ISO-8859-6", &charsets::ISO_8859_6),
+  ("ISO-8859-7", &charsets::ISO_8859_7),
+  ("ISO-8859-8", &charsets::ISO_8859_8),
+  ("ISO-8859-9", &charsets::ISO_8859_9),
+  ("ISO-8859-10", &charsets::ISO_8859_10),
+  ("ISO-8859-13", &charsets::ISO_8859_13),
+  ("ISO-8859-14", &charsets::ISO_8859_14),
+  ("ISO-8859-15", &charsets::ISO_8859_15),
+  ("ISO-8859-16", &charsets::ISO_8859_16),
+  ("WINDOWS-1250", &charsets::WINDOWS_1250),
+  ("WINDOWS-1251", &charsets::WINDOWS_1251),
+  ("WINDOWS-1252", &charsets::WINDOWS_1252),
+  ("WINDOWS-1253", &charsets::WINDOWS_1253),
+  ("WINDOWS-1254", &charsets::WINDOWS_1254),
+  ("WINDOWS-1256", &charsets::WINDOWS_1256),
+  ("WINDOWS-1257", &charsets::WINDOWS_1257),
+  ("KOI8-R", &charsets::KOI8_R),
+];
 
 impl Recoding {
   fn of(encoding: Option<&[u8]>) -> Result<Recoding, String> {
@@ -1219,24 +1261,56 @@ impl Recoding {
     };
     let name = String::from_utf8_lossy(encoding).to_ascii_uppercase();
     match name.as_str() {
-      "UTF-8" | "UTF8" => Ok(Recoding::None),
+      "UTF-8" | "UTF8" => return Ok(Recoding::None),
       "ISO-8859-1" | "ISO8859-1" | "ISO_8859-1" | "LATIN1" | "L1" | "ISO-IR-100" | "CP819"
-      | "IBM819" | "CSISOLATIN1" => Ok(Recoding::Latin1),
-      _ => Err(format!(
-        "re-encoding a commit message from {}",
-        String::from_utf8_lossy(encoding)
-      )),
+      | "IBM819" | "CSISOLATIN1" => return Ok(Recoding::Latin1),
+      _ => {}
     }
+    let canonical = if let Some(part) = name
+      .strip_prefix("ISO8859-")
+      .or_else(|| name.strip_prefix("ISO_8859-"))
+    {
+      format!("ISO-8859-{part}")
+    } else if let Some(page) = name.strip_prefix("CP") {
+      format!("WINDOWS-{page}")
+    } else {
+      name.clone()
+    };
+    TABLES
+      .iter()
+      .find(|(known, _)| *known == canonical)
+      .map(|(_, table)| Recoding::Table(table))
+      .ok_or_else(|| {
+        format!(
+          "re-encoding a commit message from {}",
+          String::from_utf8_lossy(encoding)
+        )
+      })
   }
 
-  fn apply(&self, bytes: &[u8]) -> Vec<u8> {
+  /// The bytes in UTF-8, or `None` when one is a byte the encoding defines
+  /// no character for, which `iconv` refuses.
+  fn apply(&self, bytes: &[u8]) -> Option<Vec<u8>> {
     match self {
-      Recoding::None => bytes.to_vec(),
-      Recoding::Latin1 => bytes
+      Recoding::None => Some(bytes.to_vec()),
+      Recoding::Latin1 => Some(
+        bytes
+          .iter()
+          .map(|&byte| byte as char)
+          .collect::<String>()
+          .into_bytes(),
+      ),
+      Recoding::Table(table) => bytes
         .iter()
-        .map(|&byte| byte as char)
-        .collect::<String>()
-        .into_bytes(),
+        .map(|&byte| match byte {
+          0x00..=0x7f => Some(byte as char),
+          _ => match table[usize::from(byte - 0x80)] {
+            0 => None,
+            point => char::from_u32(u32::from(point)),
+          },
+        })
+        .collect::<Option<String>>()
+        .map(String::into_bytes),
     }
   }
 }
