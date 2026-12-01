@@ -4,13 +4,15 @@ name: corpora
 # runners (ADR-0045 decision 13):
 #
 # - the generated-history corpus (#308): 1,000 histories from one seed, each
-#   through every N1 check (equality, the reconstruction check, and both
-#   import checks; docs/testing.md, "The generated-history corpus");
-# - the real repositories (#309): causet's own history, git/git and the
-#   large-file corpus, each through the same checks, with zero Git processes
-#   in native reads and the storage gate against `git gc --aggressive`
-#   (docs/testing.md, "The real repositories"). Each job's summary reports
-#   both byte counts, and the bytes native history adds, never checked.
+#   through every N1 and N2 check (equality, the reconstruction check, and
+#   both import checks; docs/testing.md, "The generated-history corpus";
+#   N2's since #428);
+# - the real repositories (#309): causet's own history with its records,
+#   git/git and the large-file corpus, each through the same checks, with
+#   zero Git processes in native reads and the storage gate against
+#   `git gc --aggressive` (docs/testing.md, "The real repositories"). Each
+#   job's summary reports both byte counts, and the bytes native history
+#   adds, never checked.
 #
 # It runs weekly on main, on manual dispatch, from release-gates.yml when a
 # version is promoted to stable (release gate 11, on that version's tag), and for a pull request that changes
@@ -116,6 +118,11 @@ jobs:
           ref: ${{ inputs.ref }}
           # The causet corpus is this repository's whole history and tags.
           fetch-depth: 0
+      # And its records, which N2's checks read (#428): the checkout fetches
+      # no notes.
+      - name: Fetch causet's records
+        if: matrix.repository == 'causet'
+        run: git fetch --no-tags origin '+refs/notes/causet:refs/notes/causet' '+refs/causet/*:refs/causet/*'
       - uses: actions/setup-node@v4
         with:
           node-version: 26

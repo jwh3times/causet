@@ -184,9 +184,10 @@ supported profile, parser fuzz target, optional packaging, and ADR-0027's separa
 latency gate. Git transport tests explicitly select Git; native oracle tests
 assert executed operations and zero Git processes for supported inputs.
 
-**The native-kind mode** (ADR-0044 item 1, #307) runs every suite as usual,
-then imports each Git repository a test leaves into a native repository and
-holds N1's commands on the copy to Git's answers on the original:
+**The native-kind mode** (ADR-0044 item 1, #307; ADR-0047 decision 17,
+#428) runs every suite as usual, then imports each Git repository a test
+leaves into a native repository and holds N1's and N2's commands on the copy
+to the original's answers: Git's, or the Git-backed cst's for records:
 
 ```bash
 CAUSET_KIND=native npm test
@@ -226,7 +227,65 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
     `--all`;
   - `cst cat-file --batch` for every imported object: its type, size and Git
     bytes against `git cat-file --batch` (#346);
-  - `cst ls-tree -r -t -l` for everything a ref names.
+  - `cst ls-tree -r -t -l` for everything a ref names;
+  - N2's names: `cst branch -a` and `cst tag` with every `--format` field
+    they have, against `git branch` and `git tag`, less the line Git's
+    `branch` prints for a detached `HEAD`, which is no name
+    ([operations.md §2.3](native-history/operations.md#23-listing-names));
+  - N2's history: `cst log` from every commit a branch, tag or
+    remote-tracking name reaches, and `cst show -s` of every annotated tag
+    of a commit, against `git log` and `git show`, at most 64 revisions to a
+    process, in one `--format` that holds every placeholder that prints alike
+    on every host, with full IDs only. Abbreviated IDs, whose length depends
+    on what else a repository holds, stay with `test/native-log.test.js`, and
+    so do the relative dates, which depend on the clock. `%B` is left out,
+    since Git reads past the end of a commit with no message (#453), and so
+    is padding, which cst refuses for text that is not ASCII (#454). Only the
+    IDs between the template's `%x1e` and `%x1f` are translated, so a message
+    that names an ID stays Git's;
+  - N2's records, when the original has a ref under `refs/notes/causet`,
+    `refs/causet/` or the legacy names: `cst metadata validate`,
+    `cst metadata status`, `cst receipts` and `cst provenance --all`, each
+    `--json`, against the Git-backed cst's. It reads a bare scratch
+    repository that borrows the original's objects through its alternates
+    and holds its refs, its `HEAD` and its `dispositions.json`, which are
+    what import reads, so that nothing the Git-backed cst writes reaches the
+    repository the test left. A history only under the legacy names is read
+    as `cst migrate` leaves the scratch copy, since the Git-backed cst
+    refuses it unmigrated; one with a record ref under the current names
+    too is read as it is, as the Git-backed cst reads it; and one whose
+    notes moved under both names since its migration is not read, since the
+    Git-backed cst reads it only once a person chooses between them. The
+    documents are compared in Git's IDs: each
+    native ID in the copy's strings is read back as the Git ID it stands
+    for, since a metadata report shows every Git ID it prints as a native
+    one, inside a ref's name too, and a record only those its schema makes
+    object IDs. The copy's documents must be the original's by the rules of
+    [facts.md](native-history/facts.md):
+    - a metadata report names the copy's root, reports empty what a native
+      repository does not have yet, its dispositions as a registry of
+      `causet.dispositions/v1`, and no migration warning (§5.6);
+    - a record the validators accept but import parks is reported unused,
+      with its `parked-fact` warning, where the original uses it (§5.6);
+    - a disputed copy whose ref names empty content is a missing parked blob
+      on the copy, where the original finds a malformed record (§5.6);
+    - `receipts` and `provenance` list, in any order, the original's records
+      less those the copy's own `metadata validate` reports unused: no
+      reader takes a parked fact (§4.2);
+    - `provenance` is not compared when `HEAD` is detached at a commit no
+      name reaches, which has no native commit to read
+      ([commits.md §5.1](native-history/commits.md#51-which-commits-and-tags));
+    - a read both sides refuse agrees, whatever each says;
+  - `cst op log` and `cst op show`, which have no original: each must
+    answer, without Git;
+  - after the comparison, the copy written and undone: a new branch, then
+    `cst op undo`, then the branch again, then `cst op restore` of the
+    import's operation. After each, `cst for-each-ref`, `rev-parse --all`,
+    `branch -a` and `tag` must answer as the original does again. The copy
+    is then changed, so only the native-kind mode and the generated
+    histories' full imports ask for it: the generated histories' first
+    import is imported into again, and the real repositories' full import
+    is measured after.
 
   Only the IDs an answer names objects by are translated: a blob's bytes, a
   commit's message and a tree entry's name stay Git's. A commit or tag
@@ -243,6 +302,16 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
   processes that read every object, the reconstruction check and each
   group's `cst cat-file --batch`, a longer limit, as the real repositories
   do.
+- **Known differences.** A difference between a copy's answers and its
+  original's fails the test that left the repository, unless
+  `KNOWN_DIFFERENCES` in `test-support/native-kind.js` lists it with the
+  suite file, the test, the kinds of difference its issue makes there (each
+  a part of a problem), the issue that closes it and the reason. Each
+  difference of a record document is a problem of its own, and two
+  documents are compared even when their exit codes differ, so an entry
+  hides only what it names. A listed kind that its test no longer shows
+  fails the test too, so each entry is removed with its fix, and N2 cannot
+  exit while any is listed (ADR-0047 decision 17).
 - **Refusals.** A repository that import refuses fails its test, unless
   `REFUSALS` in `test-support/native-kind.js` lists it with the suite file, the
   test, a part of the refusal and the reason. The list holds the suites'
@@ -258,11 +327,14 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
   CI's one-commit checkout makes that clone shallow, so there import refuses
   it, as listed.
 
-The conformance fixtures and the frozen oracle corpora name no N1 command, so
-in N1 they take part only through the repositories their suites make, which
-this mode imports like any other. `test/native-kind.test.js` checks the mode
-itself: a copy that answers otherwise, and a refusal it does not list, each
-fail the test that left the repository.
+The conformance fixtures and the frozen oracle corpora name no native
+command, so they take part only through the repositories their suites make,
+which this mode imports like any other. `test/native-kind.test.js` checks the
+mode itself: a copy whose objects, `log`, `show`, `branch`, `tag` or
+`receipts` answer otherwise, one whose names an undo leaves otherwise, and a
+refusal it does not list, each fail the test that left the repository; and a
+repository with records, under the current names or the legacy ones, is
+left as its test left it.
 
 **The reftable mode** (#277) runs every suite with the repositories Git
 creates kept in reftable storage, which Git 3.0 is planned to make the
@@ -325,7 +397,7 @@ because their baselines were recorded on SHA-1.
 
 **The generated-history corpus** (ADR-0044 item 1, ADR-0045 decision 13,
 #308) is Git repositories generated from a seed, each run through every N1
-check. `test/generated-histories.test.js` runs it: one history per case by
+and N2 check. `test/generated-histories.test.js` runs it: one history per case by
 default, as part of `npm test`, and 1,000 in `.github/workflows/corpora.yml`:
 
 ```bash
@@ -398,8 +470,9 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     - an incoming copy whose record ID names other content, parked under
       `refs/causet/quarantine/<lineage>/<record id>`, and a dispute settled
       by a disposition, keeping the local record or replacing it;
-    - what import parks (facts.md §3.3): notes that are a tree, empty, not
-      JSON, or JSON that is not a container (reason 01); a record of a
+    - what import parks (facts.md §3.3): notes that are empty, not JSON, or
+      JSON that is not a container (reason 01), and a note that is a tree,
+      which gives no fact (§5.2); a record of a
       version no build knows, one its schema refuses, and receipts whose
       timings hold fractions (02); and a record ID given twice in a note
       (03);
@@ -464,9 +537,10 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   - fresh imports of the first stage, one from the history and one from a
     copy of it with packed objects and refs, write byte-identical stores;
   - `cst fsck` on the first stage's import;
-  - the native-kind mode's comparison (`compareCopy`), `cst import --verify`
-    and every N1 command against Git: on the first stage's import, and on a
-    full import of the final history;
+  - the native-kind mode's comparison (`compareCopy`), `cst import --verify`,
+    every N1 command and N2's reads against the original's answers: on the
+    first stage's import, and on a full import of the final history, which
+    is then also written, undone and restored (#428);
   - after the second stage, an import into the first stage's copy holds what
     a full import of the final history holds: the same ref snapshot, its own
     and the full import's alias rows, and its own and the full import's
@@ -591,9 +665,12 @@ CAUSET_REAL_REPOSITORIES=causet node --test test/real-repositories.test.js
 - **What each holds** (`test-support/real-repositories.js`). Each is made in
   a bare repository in two stages, so that both import checks run on it:
   - `causet`: this repository at the commit under test, as `main`, with the
-    `v*` tags, fetched from the checkout. It needs the whole history, so CI
-    checks out with `fetch-depth: 0`; `CAUSET_REAL_CAUSET` names another
-    checkout. The first stage is the history at `v0.25.0`.
+    `v*` tags and its records, `refs/notes/causet` and the refs under
+    `refs/causet/`, fetched from the checkout. It needs the whole history,
+    so CI checks out with `fetch-depth: 0`, and then fetches the records,
+    which a checkout does not; `CAUSET_REAL_CAUSET` names another checkout.
+    The first stage is the history at `v0.25.0`, with no records, so the
+    incremental import adds every fact.
   - `git`: git/git at the tag `v2.56.0`, fetched from GitHub, with that tag
     and `main` at it. The first stage is `v2.55.0`. Tags never move, so the
     history is the same every week. `CAUSET_REAL_GIT_URL` names another copy.
@@ -615,7 +692,8 @@ CAUSET_REAL_REPOSITORIES=causet node --test test/real-repositories.test.js
   - `cst fsck` and `cst import --verify` on both copies, and the native-kind
     mode's comparison (`compareCopy`) on the full import, every object of
     every repository, git/git's included, through one `cst cat-file
-    --batch` per group (#346);
+    --batch` per group (#346), and N2's reads with it: causet's records and
+    git/git's `log` at scale (#428);
   - zero Git processes: every native read runs with no Git on its `PATH`;
   - **the storage gate:** N1's objects against what `git gc --aggressive
     --prune=now` leaves in `objects/pack/` of the bare repository, that is,
@@ -1447,11 +1525,11 @@ A version is eligible to become the stable release only when:
     `github-<runner>` baseline entry. It compares process, record and
     materialization counts, which are properties of the code, and the
     forecast engines' semantic equality; and
-11. the generated-history corpus passes every N1 check on both runners: 1,000
-    histories of the seed `causet-n1` (ADR-0044 item 7, #308); and so do the
-    real repositories, causet, git/git and the large-file corpus, each also
-    with zero Git processes in native reads and within the storage gate
-    (#309).
+11. the generated-history corpus passes every N1 and N2 check on both
+    runners: 1,000 histories of the seed `causet-n1` (ADR-0044 item 7, #308;
+    ADR-0047 decision 17, #428); and so do the real repositories, causet
+    with its records, git/git and the large-file corpus, each also with zero
+    Git processes in native reads and within the storage gate (#309).
 
 **Latency is evidence, not a gate.** Absolute timings cannot travel between
 machines and a shared runner cannot measure them, so no gate depends on them.

@@ -361,6 +361,51 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
+/**
+ * Each single-byte encoding cst re-encodes (native/history/src/charsets.rs),
+ * by its names, and a few by the other names `iconv` knows them by on every
+ * host.
+ */
+const ENCODINGS = [
+  ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16].map((part) => `ISO-8859-${part}`),
+  ...[1250, 1251, 1252, 1253, 1254, 1256, 1257].map((page) => `WINDOWS-${page}`),
+  "KOI8-R", "iso8859-8", "ISO_8859-8", "cp1251", "Windows-1252", "koi8-r",
+];
+
+test("every byte of every single-byte encoding cst re-encodes prints as the host Git's iconv prints it, without Git", () => {
+  const root = scratch();
+  const repo = path.join(root, "source");
+  fs.mkdirSync(repo);
+  const git = (args, input) => execFileSync("git", args, { cwd: repo, env: testEnv({}), input, maxBuffer: 64 * 1024 * 1024 });
+  git(["init", "-q", "-b", "main"]);
+  // One commit for each byte from 80 to ff in each encoding, so that a byte
+  // the encoding leaves undefined, which Git prints as it is stored, keeps
+  // only its own commit's message from being re-encoded.
+  const stream = [];
+  let when = 1112900000;
+  for (const encoding of ENCODINGS) {
+    for (let byte = 0x80; byte <= 0xff; byte += 1) {
+      const message = Buffer.from([0x78, byte, 0x0a]);
+      stream.push(Buffer.from(`commit refs/heads/main\ncommitter C <c@example.com> ${when} +0000\nencoding ${encoding}\ndata ${message.length}\n`), message, Buffer.from("\n"));
+      when += 1;
+    }
+  }
+  git(["fast-import", "--quiet"], Buffer.concat(stream));
+  const imported = cst(root, ["import", "source", "native"]);
+  assert.equal(imported.status, 0, imported.stderr.toString());
+  const expected = git(["log", "main", "--format=[%s][%e]"]);
+  const answered = cstWithoutGit(path.join(root, "native"), ["log", "main", "--format=[%s][%e]"]);
+  assert.equal(answered.status, 0, answered.stderr.toString());
+  const lines = (bytes) => bytes.toString("latin1").split("\n");
+  const wanted = lines(expected);
+  // Git re-encodes: ISO-8859-8's e0 is alef, in UTF-8 d7 90.
+  assert.ok(wanted.includes(Buffer.from("[xא][ISO-8859-8]").toString("latin1")), "git log re-encodes");
+  const got = lines(answered.stdout);
+  assert.equal(got.length, wanted.length);
+  const differing = wanted.flatMap((line, at) => (line === got[at] ? [] : [`${Buffer.from(line, "latin1").toString("hex")} != ${Buffer.from(got[at], "latin1").toString("hex")}`]));
+  assert.deepEqual(differing, []);
+});
+
 test("cst log walks as Git walks: ranges, exclusions, counts, skips, reversal, first parents and merges", () => {
   const history = makeHistory("sha1");
   const translate = translator(history);

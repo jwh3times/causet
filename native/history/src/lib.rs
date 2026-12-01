@@ -6,6 +6,7 @@
 pub mod action;
 pub mod actor;
 pub mod catalog;
+mod charsets;
 pub mod commit;
 pub mod date;
 pub mod fact;

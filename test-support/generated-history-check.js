@@ -5,9 +5,10 @@
  * - Git reads what was generated, malformed objects included;
  * - the Git-backed `cst metadata validate` reports of each stage's records
  *   only what the generator meant it to (#427);
- * - equality: N1's commands on the copy answer as Git does on the original
- *   (`compareCopy`, the comparison of the native-kind mode), after each
- *   stage;
+ * - equality: N1's and N2's commands on the copy answer as the original
+ *   does (`compareCopy`, the comparison of the native-kind mode), after each
+ *   stage, and the final history's full import, written, undone and
+ *   restored, answers so again (#428);
  * - the reconstruction check, `cst import --verify`, and `cst fsck`;
  * - both import checks: two fresh imports write byte-identical stores, one
  *   from the history and one from a packed copy of it, and an import of the
@@ -176,14 +177,14 @@ export async function checkHistory({ seed, index, env, base = os.tmpdir() }) {
     deltas = sameAsFull({ before, incremental: first, full, format: made.format });
     await cst(first, ["fsck"]);
     await cst(first, ["import", "--verify"]);
-    problems.push(...await compareCopy(repository, full, { env, where: where("stage 2"), width: 4 }));
+    problems.push(...await compareCopy(repository, full, { env, where: where("stage 2"), width: 4, undo: true }));
     if (migratedLater) {
       await cst(root, ["import", migratedLater, "migrated-first"]);
       await cst(root, ["import", migratedLater, "migrated-full"]);
       deltas += sameAsFull({ before: migratedBefore, incremental: migratedFirst, full: migratedFull, format: made.format });
       await cst(migratedFirst, ["fsck"]);
       await cst(migratedFirst, ["import", "--verify"]);
-      problems.push(...await compareCopy({ path: migratedLater, common: migratedLater }, migratedFull, { env, where: where("stage 2, migrated"), width: 4 }));
+      problems.push(...await compareCopy({ path: migratedLater, common: migratedLater }, migratedFull, { env, where: where("stage 2, migrated"), width: 4, undo: true }));
     }
 
     // A copy given a symbolic ref whose name is not UTF-8, which Git cannot

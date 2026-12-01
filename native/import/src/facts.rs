@@ -180,9 +180,10 @@ impl Importer<'_> {
     Ok((parents, kept.payload))
   }
 
-  /// A notes commit's notes, in byte order of path (§5.2): each path of its
-  /// tree, through fan-out directories, that spells a whole Git ID in either
-  /// case.
+  /// A notes commit's notes, in byte order of path (§5.2): each regular file
+  /// of its tree, through fan-out directories, whose path spells a whole Git
+  /// ID in either case. A tree, a symbolic link or a commit at such a path
+  /// is no note, as Git's `notes.c` reads none (#428).
   fn notes_of(&self, commit: &str, payload: &[u8]) -> GitResult<Vec<NoteAt>> {
     let tree = crate::built_on(self.algorithm, GitKind::Commit, payload).ok_or_else(|| self.lost(commit))?;
     let width = self.algorithm.length() * 2;
@@ -193,9 +194,10 @@ impl Importer<'_> {
         let spelled = [name.as_slice(), &entry].concat();
         let entry_path = if path.is_empty() { entry.clone() } else { [path.as_slice(), b"/", &entry].concat() };
         let directory = mode.is_some_and(|mode| mode & 0o170000 == 0o040000);
+        let file = mode.is_some_and(|mode| mode & 0o170000 == 0o100000);
         if directory && fan_out(&entry) && spelled.len() < width {
           pending.push((id, entry_path, spelled));
-        } else if spelled.len() == width && spelled.iter().all(u8::is_ascii_hexdigit) {
+        } else if file && spelled.len() == width && spelled.iter().all(u8::is_ascii_hexdigit) {
           let attachment = String::from_utf8_lossy(&spelled).to_ascii_lowercase();
           notes.push((entry_path, attachment, id));
         }

@@ -132,7 +132,7 @@ fact; import parks it (§3.3).
 
 | Reason | What it holds | `place` | `id` | The bytes |
 | --- | --- | --- | --- | --- |
-| `01` | a note import cannot read: not content, over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole, or nothing when it is not content |
+| `01` | a note import cannot read: over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole |
 | `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, or naming an object the store does not hold | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `03` | a repeated copy: a record that gives a fact an earlier record of the same notes tree gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
@@ -403,8 +403,12 @@ unless a root reaches it too
 ### 5.2 Reading a note
 
 A notes tree is read as the Git-backed reader reads it: a note's path is its
-attachment's Git ID, in 2-digit fan-out directories, in either case. Each
-note gives facts:
+attachment's Git ID, in 2-digit fan-out directories, in either case. Only a
+regular file is a note: a tree, a symbolic link or a commit at a note's path
+gives no fact, since Git's `notes.c` reads none of them as a note and the
+Git-backed reader reports nothing for one, so the copy reports what the
+original reports (#428). The entry itself stays in the notes commits the
+store holds. Each note gives facts:
 
 1. **A note that is not a readable container** is one parked fact of reason
    `01`.
@@ -519,9 +523,17 @@ to the Git ID of what it names
 ([commits.md §7](commits.md#7-the-git-encoding)), and its subject's Git ID is
 its attachment. It has the original record's Git digest (§4.2), though not
 its note's bytes: the canonical profile reorders members, and the bridge
-writes the note container (N6). A parked fact crosses back as its bytes, at
-its place. So a fact crosses as its record in a note, IDs translated
-(ADR-0047, Constraints).
+writes the note container (N6). One order is put back: a resolution's
+`base`, `ours` and `theirs` stages hold their members in the order cst
+writes them, `mode`, then `blob`, then any other as the fact holds it,
+because the resolution's signature hashes each stage in the order it is
+written, outside the profile
+([`ordered-three-way-blobs/v1`](../canonical-json/README.md#encoder-registry)).
+So every resolution cst wrote validates on the copy as on the original
+(#428). A record written by hand in another order may validate on the
+original and not on the copy, which cannot know the order its note held. A
+parked fact crosses back as its bytes, at its place. So a fact crosses as
+its record in a note, IDs translated (ADR-0047, Constraints).
 
 ## 7. Reference vectors
 
