@@ -22,7 +22,8 @@
   all, reftable histories included. After each stage, the Git-backed `cst metadata validate` must
   report exactly the diagnostics the generator made on purpose, so a record written wrong by
   accident fails its history in any seed. A history under the legacy names is validated after
-  `cst migrate` migrates a copy. The weekly rotating-seed run uses the same generator. N1's
+  `cst migrate` migrates a copy. That copy keeps both sets of names, as every migrated repository
+  does, and N1's checks run on it too. The weekly rotating-seed run uses the same generator. N1's
   import, reconstruction and incremental checks pass on every record-carrying history. A
   history the seed gives no records is byte-identical to before, but the corpus digests changed
   with the new cases. A change to `test-support/generated-records.js` now runs `corpora.yml` on

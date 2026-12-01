@@ -13,7 +13,10 @@
  *   from the history and one from a packed copy of it, and an import of the
  *   second stage into the first stage's copy holds what a full import of the
  *   final history holds, with its own earlier objects and alias rows, and
- *   the same record for each version both store as a delta.
+ *   the same record for each version both store as a delta;
+ * - a history under the legacy names, checked again as `cst migrate` leaves
+ *   a copy of it, holding both sets of names: the import, equality,
+ *   reconstruction and incremental checks above, at each stage.
  *
  * Run as a script, it checks a shard of a corpus and prints one JSON line per
  * history, with the number of deltas the incremental import check compared.
@@ -52,27 +55,38 @@ function run(command, args, { cwd, env }) {
   });
 }
 
+/** Runs the Git-backed cst on the bare `repository`, with `work` as its empty work tree. */
+function cstIn(repository, work, args, env) {
+  fs.mkdirSync(work, { recursive: true });
+  return run(cstCommand, [...cstPrefix(), ...args], { cwd: work, env: env({ GIT_DIR: repository, GIT_WORK_TREE: work }) });
+}
+
+/**
+ * A copy of the history `made`, at `<root>/migrated`, as `cst migrate`
+ * leaves it: its records under the current names, and still under the
+ * legacy ones, since migrate deletes nothing. Every repository migrated from
+ * the legacy names holds both. Made afresh for each stage.
+ */
+async function migratedCopy({ made, root, env }) {
+  const copy = path.join(root, "migrated");
+  fs.rmSync(copy, { recursive: true, force: true, maxRetries: 3 });
+  fs.cpSync(made.path, copy, { recursive: true });
+  const result = await cstIn(copy, path.join(root, "migrate"), ["migrate"], env);
+  assert.equal(result.status, 0, `cst migrate of a copy: ${result.stderr}`);
+  return copy;
+}
+
 /**
  * What the Git-backed cst's `metadata validate` reports of the records of
  * the history `made` at `stage`, beyond the diagnostics its generator made on
  * purpose (`made.diagnostics`): each problem a line. The history is bare, so
  * cst reads it through `GIT_DIR`, with an empty directory as its work tree.
  * The Git-backed cst refuses a history kept under the legacy names until it
- * is migrated, so such a history is validated on a migrated copy.
+ * is migrated, so such a history is validated as `repository`, its migrated
+ * copy.
  */
-export async function validateRecords({ made, root, env, stage }) {
-  const work = path.join(root, `validate-${stage}`);
-  fs.mkdirSync(work);
-  let repository = made.path;
-  const inRepository = (args) => run(cstCommand, [...cstPrefix(), ...args],
-    { cwd: work, env: env({ GIT_DIR: repository, GIT_WORK_TREE: work }) });
-  if (made.cases.has("legacy-names")) {
-    repository = path.join(root, `migrated-${stage}`);
-    fs.cpSync(made.path, repository, { recursive: true });
-    const migrated = await inRepository(["migrate"]);
-    if (migrated.status !== 0) return [`cst migrate of a copy exited ${migrated.status}: ${migrated.stderr}`];
-  }
-  const result = await inRepository(["metadata", "validate", "--json"]);
+export async function validateRecords({ made, repository = made.path, root, env, stage }) {
+  const result = await cstIn(repository, path.join(root, `validate-${stage}`), ["metadata", "validate", "--json"], env);
   let report;
   try {
     report = JSON.parse(result.stdout.toString());
@@ -114,12 +128,21 @@ export async function checkHistory({ seed, index, env, base = os.tmpdir() }) {
     const result = await run(cstCommand, [...cstPrefix(), ...args], { cwd, env: environment });
     assert.equal(result.status, 0, `cst ${args.join(" ")}: ${result.stderr}`);
   };
+  // A history under the legacy names is checked twice at each stage: as
+  // made, and as `cst migrate` leaves it, holding both sets of names.
+  const legacy = () => made.cases.has("legacy-names");
+  const records = async (stage) => {
+    const migrated = legacy() ? await migratedCopy({ made, root, env }) : undefined;
+    problems.push(...(await validateRecords({ made, repository: migrated, root, env, stage }))
+      .map((problem) => `${where(`stage ${stage}`)}: ${problem}`));
+    return migrated;
+  };
   try {
     const repository = { path: made.path, common: made.path };
     await made.generate();
     const walked = await run("git", ["rev-list", "--objects", "--all"], { cwd: made.path, env: env({ GIT_NO_REPLACE_OBJECTS: "1" }) });
     assert.equal(walked.status, 0, `git rev-list --objects --all: ${walked.stderr}`);
-    problems.push(...(await validateRecords({ made, root, env, stage: 1 })).map((problem) => `${where("stage 1")}: ${problem}`));
+    const migrated = await records(1);
 
     // The second fresh import reads a copy whose objects and refs are packed:
     // a store is the same whatever Git repository holds the history
@@ -137,15 +160,31 @@ export async function checkHistory({ seed, index, env, base = os.tmpdir() }) {
     await cst(first, ["fsck"]);
     problems.push(...await compareCopy(repository, first, { env, where: where("stage 1"), width: 4 }));
     const before = storeState(first, made.format);
+    const [migratedFirst, migratedFull] = ["migrated-first", "migrated-full"].map((name) => path.join(root, name));
+    let migratedBefore;
+    if (migrated) {
+      await cst(root, ["import", migrated, "migrated-first"]);
+      await cst(migratedFirst, ["fsck"]);
+      problems.push(...await compareCopy({ path: migrated, common: migrated }, migratedFirst, { env, where: where("stage 1, migrated"), width: 4 }));
+      migratedBefore = storeState(migratedFirst, made.format);
+    }
 
     await made.advance();
-    problems.push(...(await validateRecords({ made, root, env, stage: 2 })).map((problem) => `${where("stage 2")}: ${problem}`));
+    const migratedLater = await records(2);
     await cst(root, ["import", made.path, "first"]);
     await cst(root, ["import", made.path, "full"]);
     deltas = sameAsFull({ before, incremental: first, full, format: made.format });
     await cst(first, ["fsck"]);
     await cst(first, ["import", "--verify"]);
     problems.push(...await compareCopy(repository, full, { env, where: where("stage 2"), width: 4 }));
+    if (migratedLater) {
+      await cst(root, ["import", migratedLater, "migrated-first"]);
+      await cst(root, ["import", migratedLater, "migrated-full"]);
+      deltas += sameAsFull({ before: migratedBefore, incremental: migratedFirst, full: migratedFull, format: made.format });
+      await cst(migratedFirst, ["fsck"]);
+      await cst(migratedFirst, ["import", "--verify"]);
+      problems.push(...await compareCopy({ path: migratedLater, common: migratedLater }, migratedFull, { env, where: where("stage 2, migrated"), width: 4 }));
+    }
 
     // A copy given a symbolic ref whose name is not UTF-8, which Git cannot
     // be asked the one-step target of, is refused by that name, and nothing

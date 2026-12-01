@@ -471,7 +471,12 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     entry, whose parents are the copy's own; the facts current in its local
     chain must be the full import's
     ([facts.md §5.3](native-history/facts.md#53-local-facts), #422); then `cst fsck`
-    and `cst import --verify` pass on it.
+    and `cst import --verify` pass on it;
+  - a history under the legacy names is checked again, at each stage, as
+    `cst migrate` leaves a copy of it. Migrate deletes nothing, so the copy
+    holds its records under both sets of names, as every migrated
+    repository does. The copy goes through the import, `cst fsck`,
+    comparison, incremental and `cst import --verify` checks above.
 
   The objects compared are those the history names: everything but content
   that no alias row names. That content is a chunk of a large file, and which
