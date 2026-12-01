@@ -1,7 +1,7 @@
 ### Added
 
-- **The generated-history corpus carries cst's records** (#427, ADR-0047 decision 17). About two
-  histories in five now hold the records the Git-backed cst writes, in both stages, so N2's checks
+- **The generated-history corpus carries cst's records** (#427, ADR-0047 decision 17). About five
+  histories in eight now hold the records the Git-backed cst writes, in both stages, so N2's checks
   have them to run on. `test-support/generated-records.js` writes them as cst's writers shape them,
   with IDs and times from the seed, so a seed still gives the same corpus on every host:
   - compact and hard-squash landings, rebases and reconciliations, each change with a `Change-Id`,

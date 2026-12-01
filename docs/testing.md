@@ -428,9 +428,12 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
   `HEAD`, packed objects and refs, file names in Latin-1, and SHA-256 for
   about a quarter. Beyond the first history per case, about a tenth are
   reftable; refs named in UTF-8 come in about one history in seven, and half
-  the reftable histories have names that are not UTF-8. About two histories
-  in five carry records, a tenth of those under the legacy names. How a
-  history stores and names its refs, and its records, are each drawn from a
+  the reftable histories have names that are not UTF-8. A history whose
+  case is a record kind, `reftable` or `non-utf8-ref-name` always carries
+  records, and two in five of the others do: about five histories in eight
+  in all. About one history in twelve keeps its records under the legacy
+  names. How a history stores and names its refs, and its records, are each
+  drawn from a
   stream of their own, so the rest of the history is what it would be
   without them. Each history has two stages. The second adds commits and
   rewrites a branch from an earlier commit, so what its old tip reached may
