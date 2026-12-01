@@ -156,6 +156,15 @@ fn a_single_byte_encoding_is_re_encoded_and_a_byte_it_leaves_undefined_keeps_eve
     hebrew(b"A\xa1 <a@example.com> 0 +0000", b"ISO-8859-8"),
     b"[A\xa1][\xe0\xe1][ISO-8859-8]\n"
   );
+  // Git's `iconv` reads past a `00`, which ends the message only once it is
+  // re-encoded: an undefined byte after it keeps the message stored.
+  let mut past_nul = commit(None, b"<x@y> 0 +0000", b"\xe0\x00\xa1\n");
+  past_nul.encoding = Some(b"ISO-8859-8".to_vec());
+  assert_eq!(shown(b"%s", &past_nul).unwrap(), b"\xe0\n");
+  // `7f` is ASCII's DEL in every one of them.
+  let mut del = commit(None, b"<x@y> 0 +0000", b"\x7f\x80\n");
+  del.encoding = Some(b"WINDOWS-1252".to_vec());
+  assert_eq!(shown(b"%s", &del).unwrap(), "\x7f\u{20ac}\n".as_bytes());
   // A code page by either of its names: windows-1251's `c0` is А.
   for encoding in [&b"cp1251"[..], b"WINDOWS-1251"] {
     let mut cyrillic = commit(None, b"<x@y> 0 +0000", b"\xc0\n");
