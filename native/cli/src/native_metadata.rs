@@ -597,6 +597,12 @@ mod tests {
       stringify(&in_writer_order(sorted)),
       r#"{"base":{"mode":"m","blob":"b","path":"p"},"ours":{"blob":"o"},"theirs":null,"type":"resolution"}"#
     );
+    // A stage that is null, as an add/add conflict's base is, stops nothing.
+    let added = parse(r#"{"base":null,"ours":{"blob":"o","mode":"m"},"theirs":{"blob":"t","mode":"n"},"type":"resolution"}"#).unwrap();
+    assert_eq!(
+      stringify(&in_writer_order(added)),
+      r#"{"base":null,"ours":{"mode":"m","blob":"o"},"theirs":{"mode":"n","blob":"t"},"type":"resolution"}"#
+    );
     // Any other record is as it is.
     let other = r#"{"base":{"blob":"b","mode":"m"},"type":"landing"}"#;
     assert_eq!(stringify(&in_writer_order(parse(other).unwrap())), other);

@@ -232,6 +232,11 @@ test("a difference KNOWN_DIFFERENCES lists passes its test, hides no other, and 
   assert.notEqual(another.status, 0, another.stdout);
   assert.match(another.stdout, /git tag --format=[^\n]*?: git answers .*, cst "!/);
   assert.doesNotMatch(another.stdout, /git log of 1 from/);
+  // An entry for another suite file hides nothing in this one.
+  const elsewhere = JSON.stringify([{ file: "other.test.mjs", test: "a test that leaves a repository", problems: ["git log of 1 from"], issue: 1, reason: "a test of the list" }]);
+  const unlisted = runSuite("plain", { CAUSET_CLI: rewritingCli({ when: "(args) => args[0] === 'log'", alter: marked }), CAUSET_KIND_KNOWN_DIFFERENCES: elsewhere });
+  assert.notEqual(unlisted.status, 0, unlisted.stdout);
+  assert.match(unlisted.stdout, /git log of 1 from [^\n]*: git answers .*, cst "!/);
   const gone = runSuite("plain", { CAUSET_KIND_KNOWN_DIFFERENCES: listed });
   assert.notEqual(gone.status, 0, gone.stdout);
   assert.match(gone.stdout, /KNOWN_DIFFERENCES lists "git log of 1 from" \(#1\), which this test no longer shows: remove it/);
