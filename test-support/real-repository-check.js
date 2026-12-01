@@ -9,8 +9,8 @@
  *   byte-identical to the full import's;
  * - `cst fsck` on both copies, the reconstruction check (`cst import
  *   --verify`) on both (the full import's as `compareCopy` begins), and
- *   equality: N1's commands on the full import answer as Git does on the
- *   repository (`compareCopy`);
+ *   equality: N1's and N2's commands on the full import answer as the
+ *   repository does (`compareCopy`, #428);
  * - zero Git processes: every native read runs with no Git on its `PATH`;
  * - the storage gate: N1's objects alone, a full import with no native
  *   history (`CAUSET_TEST_IMPORT_WITHOUT_HISTORY`), against what `git gc

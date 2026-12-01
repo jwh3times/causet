@@ -1,9 +1,10 @@
 //! How a notes tree's notes become facts (facts.md §5.2), as the Git-backed
-//! reader reads them: a note that is no readable container is one parked
-//! fact; each record is a fact when import can take it, its object IDs the
-//! native IDs of what they name; a record import cannot take is parked; and
-//! a record that repeats an earlier one's fact is parked again as a copy, so
-//! its logical ID stays conflicted.
+//! reader reads them: a note that is not content gives no fact; a note
+//! that is no readable container is one parked fact; each record is a fact
+//! when import can take it, its object IDs the native IDs of what they name;
+//! a record import cannot take is parked; and a record that repeats an
+//! earlier one's fact is parked again as a copy, so its logical ID stays
+//! conflicted.
 
 use crate::action::{ActionActor, Time};
 use crate::commit::{claimed, last_line, split};
@@ -48,10 +49,12 @@ pub fn facts_of_notes(
     }
   };
   for note in notes {
+    // A note that is not content, such as a tree, gives no fact: the
+    // Git-backed reader reads only blob notes (§5.2).
+    let Some(bytes) = note.bytes.as_deref() else { continue };
     let place = note.attachment.as_bytes().to_vec();
-    let Some(records) = note.bytes.as_deref().and_then(records_of) else {
-      let bytes = note.bytes.clone().unwrap_or_default();
-      give(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes });
+    let Some(records) = records_of(bytes) else {
+      give(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes: bytes.to_vec() });
       continue;
     };
     for (record, text) in records {

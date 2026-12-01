@@ -85,6 +85,46 @@ fn lossy(bytes: &[u8]) -> String {
   String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// The stages of a resolution, whose members its signature hashes in order.
+const STAGES: [&str; 3] = ["base", "ours", "theirs"];
+
+/// The order cst writes a stage's members in (`compact_stage` in
+/// `resolve.rs`).
+const STAGE_ORDER: [&str; 2] = ["mode", "blob"];
+
+/// `record` with a resolution's stages in the order cst writes their
+/// members, `mode` then `blob`, then any other member as it is held. A
+/// resolution's signature hashes its stages in the order they are written,
+/// outside the canonical profile (`ordered-three-way-blobs/v1`), and a fact
+/// holds its record in the profile, which sorts them (facts.md §6). Any
+/// other record is as it is.
+fn in_writer_order(record: Value) -> Value {
+  let Value::Object(mut object) = record else {
+    return record;
+  };
+  if !matches!(object.get("type"), Some(Value::String(units)) if json::lossy(units) == "resolution") {
+    return Value::Object(object);
+  }
+  for name in STAGES {
+    let Some(Value::Object(stage)) = object.get(name) else {
+      continue;
+    };
+    let mut ordered = Object::new();
+    for member in STAGE_ORDER {
+      if let Some(value) = stage.get(member) {
+        ordered.set(member, value.clone());
+      }
+    }
+    for key in stage.keys() {
+      if !STAGE_ORDER.contains(&json::lossy(key).as_str()) {
+        ordered.insert(key.clone(), stage.get_units(key).expect("a key it lists").clone());
+      }
+    }
+    object.set(name, Value::Object(ordered));
+  }
+  Value::Object(object)
+}
+
 /// Why a parked fact is parked, as a report says it.
 fn why(reason: Reason) -> &'static str {
   match reason {
@@ -171,7 +211,8 @@ impl<'a> NativeInventory<'a> {
   }
 
   /// A fact's record as its Git record (facts.md §6): each object ID the
-  /// Git ID of what it names.
+  /// Git ID of what it names, and a resolution's stages in the order cst
+  /// writes them.
   fn git_record(&self, record: &[u8]) -> GitResult<Value> {
     let value = json::parse(&lossy(record))
       .map_err(|why| crate::native_repository::corrupt(format!("a fact's record is not JSON: {why}")))?;
@@ -180,7 +221,7 @@ impl<'a> NativeInventory<'a> {
       _ => String::new(),
     };
     let fields: HashSet<&str> = object_id_fields(&schema).iter().copied().collect();
-    self.to_git(&value, "", &fields)
+    Ok(in_writer_order(self.to_git(&value, "", &fields)?))
   }
 
   fn to_git(&self, value: &Value, path: &str, fields: &HashSet<&str>) -> GitResult<Value> {
@@ -538,5 +579,26 @@ pub fn metadata_command(args: &[OsString], root: &Path) -> GitResult<i32> {
       Ok(code)
     }
     Err(error) => Ok(report(&error, json)),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::in_writer_order;
+  use causet_model::json::{parse, stringify};
+
+  #[test]
+  fn a_resolutions_stages_are_put_back_in_the_order_cst_writes_them_keeping_every_other_member() {
+    let sorted = parse(
+      r#"{"base":{"blob":"b","mode":"m","path":"p"},"ours":{"blob":"o"},"theirs":null,"type":"resolution"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+      stringify(&in_writer_order(sorted)),
+      r#"{"base":{"mode":"m","blob":"b","path":"p"},"ours":{"blob":"o"},"theirs":null,"type":"resolution"}"#
+    );
+    // Any other record is as it is.
+    let other = r#"{"base":{"blob":"b","mode":"m"},"type":"landing"}"#;
+    assert_eq!(stringify(&in_writer_order(parse(other).unwrap())), other);
   }
 }

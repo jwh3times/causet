@@ -1,11 +1,12 @@
 /**
  * The generated-history corpus (#308, ADR-0044 item 1, ADR-0045 decision 13):
  * histories generated from a seed (`test-support/generated-histories.js`),
- * history n holding case n of N1's list, and every N1 check on each
- * (`test-support/generated-history-check.js`): equality, the reconstruction
- * check, and both import checks, and of each stage's records, the Git-backed
- * `cst metadata validate` (#427). The histories are checked by shards, Node
- * processes of their own, as many as the host has cores.
+ * history n holding case n of N1's list, and every N1 and N2 check on each
+ * (`test-support/generated-history-check.js`): equality, N2's reads among
+ * it (#428), the reconstruction check, and both import checks, and of each
+ * stage's records, the Git-backed `cst metadata validate` (#427). The
+ * histories are checked by shards, Node processes of their own, as many as
+ * the host has cores.
  *
  * By default the suite checks one history per case. `CAUSET_GENERATED_HISTORIES=<n>`
  * checks `n`, as the weekly run does with 1,000 (`.github/workflows/corpora.yml`);
@@ -223,7 +224,7 @@ function shard(args) {
   });
 }
 
-test(`every generated history passes every N1 check (seed ${SEED})`, async (t) => {
+test(`every generated history passes every N1 and N2 check (seed ${SEED})`, async (t) => {
   const shards = ONLY !== undefined ? 1 : Math.max(1, Math.min(COUNT, os.availableParallelism()));
   const results = (await Promise.all(Array.from({ length: shards }, (_, k) => shard(ONLY !== undefined
     ? ["--only", ONLY]

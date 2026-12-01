@@ -17,6 +17,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { testEnv } from "../test-support/git-environment.js";
 import { cstCommand, cstPrefix } from "../test-support/cst-command.js";
+import { CASES, history as generatedHistory } from "../test-support/generated-histories.js";
 import { TYPES, addContainer, containers, heldBodies, names, readContainer } from "../test-support/native-store.js";
 
 const created = [];
@@ -481,6 +482,69 @@ test("parked notes and records are reported on the native copy as the original r
     assert.ok(report.diagnostics.some((item) => item.code === "unknown-schema"));
     assert.ok(report.diagnostics.some((item) => item.code === "record-id-conflict"));
   }
+});
+
+test("a note path holding no regular file, a tree or a symbolic link, gives no fact, so the copy reports it as the original does, while an empty note is still reported", () => {
+  const history = makeHistory();
+  const noted = new Set(history.git("notes", "--ref=causet", "list").split("\n").map((line) => line.split(" ")[1]));
+  const [treeAt, emptyAt, linkAt] = history.git("rev-list", "--all").split("\n").filter((commit) => !noted.has(commit));
+  assert.ok(treeAt && emptyAt && linkAt, "three commits with no note");
+  const run = (args, input) => {
+    const result = spawnSync("git", args, { cwd: history.repo, env: testEnv({}), input, encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  // A tree on one commit, as Git's notes never write but a notes tree may
+  // hold (#420), a symbolic link on another, which Git reads as no note
+  // (notes.c reads only regular files), and an empty blob on a third.
+  const blob = run(["hash-object", "-w", "--stdin"], "a note as a tree\n");
+  const tree = run(["mktree"], `100644 blob ${blob}\tnote\n`);
+  const empty = run(["hash-object", "-w", "--stdin"], "");
+  const target = run(["hash-object", "-w", "--stdin"], "not json, and no note\n");
+  const entries = run(["ls-tree", "refs/notes/causet"]);
+  const notes = run(["mktree"], `${entries}\n040000 tree ${tree}\t${treeAt}\n100644 blob ${empty}\t${emptyAt}\n120000 blob ${target}\t${linkAt}\n`);
+  run(["update-ref", "refs/notes/causet", run(["commit-tree", notes, "-p", "refs/notes/causet", "-m", "notes"])]);
+  const again = cst(history.root, ["import", "source", "native"]);
+  assert.equal(again.status, 0, again.stderr);
+  const translate = translator(history);
+  const { expected, answered } = bothWithStatus(history, translate, ["metadata", "validate", "--json"]);
+  const report = JSON.parse(answered);
+  assert.deepEqual(report, asCopy(JSON.parse(expected), history));
+  const subjects = report.diagnostics.map((item) => `${item.code} ${item.subject}`);
+  const shown = names(history.native, history.format);
+  assert.ok(subjects.includes(`malformed-record ${shown.get(emptyAt)}`), subjects.join("\n"));
+  for (const at of [treeAt, linkAt]) {
+    assert.ok(!subjects.some((subject) => subject.endsWith(shown.get(at))), subjects.join("\n"));
+  }
+});
+
+test("a resolution cst wrote is valid on the copy as on the original: its Git record keeps the stage order its signature hashes", async () => {
+  // A generated history whose index forces a resolution, as `cst resolve`
+  // writes one: stages of `{ mode, blob }`, which the canonical profile
+  // would reorder. One under the legacy names would need migrating first.
+  let made;
+  let root;
+  for (let tries = 0, index = CASES.indexOf("resolution"); ; tries += 1, index += CASES.length) {
+    assert.ok(tries < 10, "ten histories forcing a resolution all keep the legacy names");
+    root = scratch();
+    made = generatedHistory({ directory: path.join(root, "source"), seed: "causet-n1", index, env: (more = {}) => testEnv(more) });
+    await made.generate();
+    if (!made.cases.has("legacy-names")) break;
+  }
+  const imported = cst(root, ["import", made.path, "native"]);
+  assert.equal(imported.status, 0, imported.stderr);
+  const work = path.join(root, "work");
+  fs.mkdirSync(work);
+  const original = spawnSync(cstCommand, [...cstPrefix(), "metadata", "validate", "--json"], {
+    cwd: work, env: testEnv({ GIT_DIR: made.path, GIT_WORK_TREE: work }), encoding: "utf8",
+  });
+  const copy = cstWithoutGit(path.join(root, "native"), ["metadata", "validate", "--json"]);
+  const resolutions = (output) => JSON.parse(output).scopes.sharedPortable.notes.records
+    .filter((record) => record.type === "resolution")
+    .map(({ id, valid, diagnostics }) => ({ id, valid, diagnostics }));
+  assert.ok(resolutions(original.stdout).some((record) => record.valid), original.stdout);
+  assert.deepEqual(resolutions(copy.stdout), resolutions(original.stdout));
+  assert.ok(!copy.stdout.includes("resolution-signature-mismatch"), copy.stdout);
 });
 
 test("a record the validators accept but import parks, such as one holding a fraction, is reported and used by no reader", () => {

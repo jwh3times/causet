@@ -799,8 +799,9 @@ export class Records {
   // ----- what import parks ------------------------------------------------
 
   /**
-   * Notes no record comes from (reason 01): a tree (#420), an empty blob,
-   * text that is not JSON and JSON that is not a container. Each is on a
+   * Notes no record comes from: an empty blob, text that is not JSON and
+   * JSON that is not a container, which import parks (reason 01), and a
+   * tree (#420), which gives no fact (facts.md §5.2, #428). Each is on a
    * commit of its own, which retention reaches.
    */
   parkNotes(all) {

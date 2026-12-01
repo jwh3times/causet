@@ -126,9 +126,19 @@ fn a_note_import_cannot_read_is_one_parked_fact_holding_it_whole() {
     assert_eq!(parked(&facts), vec![(Reason::Unreadable, place.clone(), None, bytes.to_vec())], "{}", String::from_utf8_lossy(bytes));
     assert_eq!(facts.len(), 1);
   }
-  // A note that is not content holds nothing.
+}
+
+#[test]
+fn a_note_that_is_not_content_gives_no_fact_as_the_git_backed_reader_reads_none() {
+  // A tree or a commit as a note: the Git-backed reader reads only blob
+  // notes, so it reports nothing for one, and the copy must report what the
+  // original reports (§5.2). An empty blob note is still parked, so the two
+  // never meet as one fact.
   let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: None }], "sha1", held);
-  assert_eq!(parked(&facts), vec![(Reason::Unreadable, place, None, Vec::new())]);
+  assert!(facts.is_empty(), "{facts:?}");
+  let notes = [Note { attachment: EXAMPLE_GIT.into(), bytes: None }, Note { attachment: EXAMPLE_GIT.into(), bytes: Some(Vec::new()) }];
+  let facts = facts_of_notes(&notes, "sha1", held);
+  assert_eq!(parked(&facts), vec![(Reason::Unreadable, EXAMPLE_GIT.as_bytes().to_vec(), None, Vec::new())]);
 }
 
 #[test]

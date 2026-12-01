@@ -3,8 +3,8 @@
  * Git repository in two stages, so that both import checks run on it:
  *
  * - `causet`: this repository's history at the commit under test, from a
- *   full checkout of it, with the release tags. Its first stage is the
- *   history at `v0.25.0`.
+ *   full checkout of it, with the release tags and its records. Its first
+ *   stage is the history at `v0.25.0`, with no records.
  * - `git`: git/git at `v2.56.0`, fetched from GitHub. Its first stage is
  *   `v2.55.0`. Both are tags, so the history never changes.
  * - `large-files`: successive Node.js release executables, each pinned by
@@ -59,7 +59,13 @@ const causet = {
       fetchRefs(source, checkout, ["+refs/tags/v0.25.0:refs/tags/v0.25.0"], env);
       git(source, ["update-ref", "refs/heads/main", "refs/tags/v0.25.0^{commit}"], env);
     } else {
-      fetchRefs(source, checkout, ["+HEAD:refs/heads/main", "+refs/tags/v*:refs/tags/v*"], env);
+      // With its records, which N2's checks read (#428): the notes and the
+      // refs under refs/causet/, retention among them, which reaches every
+      // record's attachment. CI's checkout fetches them (corpora.yml).
+      assert.notEqual(git(checkout, ["for-each-ref", "--format=%(refname)", "refs/notes/causet"], env), "",
+        `${checkout} has no refs/notes/causet; fetch causet's records: git fetch origin '+refs/notes/causet:refs/notes/causet' '+refs/causet/*:refs/causet/*'`);
+      fetchRefs(source, checkout, ["+HEAD:refs/heads/main", "+refs/tags/v*:refs/tags/v*",
+        "+refs/notes/causet:refs/notes/causet", "+refs/causet/*:refs/causet/*"], env);
     }
   },
 };

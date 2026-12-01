@@ -1,8 +1,8 @@
 /**
  * The real repositories (#309, ADR-0044 items 1 and 2, ADR-0045 decision 13):
- * causet's own history, git/git and the large-file corpus
- * (`test-support/real-repositories.js`), each through every N1 check and the
- * storage gate (`test-support/real-repository-check.js`).
+ * causet's own history with its records, git/git and the large-file corpus
+ * (`test-support/real-repositories.js`), each through every N1 and N2 check
+ * and the storage gate (`test-support/real-repository-check.js`).
  *
  * They fetch from the network and take minutes to an hour each, so the
  * suite has a test for each only when `CAUSET_REAL_REPOSITORIES` names it,
@@ -68,7 +68,7 @@ function summary(report) {
 }
 
 for (const name of chosen) {
-  test(`the real repository ${name} passes every N1 check and the storage gate`, async (t) => {
+  test(`the real repository ${name} passes every N1 and N2 check and the storage gate`, async (t) => {
     const report = await checkRepository({ name, env: testEnv });
     // The check ran the CLI: counted here for the report of tests that never
     // invoke a selected CLI (`git-environment.js`).
