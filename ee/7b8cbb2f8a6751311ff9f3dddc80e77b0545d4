@@ -1,0 +1,35 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx59seeo09dd35a7b3cf",
+      "mode": "compact",
+      "sourceRef": "feat/428-n2-native-kind",
+      "sourceHead": "0fa5cc46f7c0e8a35ec1d5409450f2688605d4e4",
+      "sourceSubject": "docs: list the charsets module in the architecture tables",
+      "targetBefore": "929feedcd9c947e7e9e3dcf1965042c5676c1142",
+      "landingCommit": "ee7b8cbb2f8a6751311ff9f3dddc80e77b0545d4",
+      "base": "929feedcd9c947e7e9e3dcf1965042c5676c1142",
+      "absorbedCommits": [
+        "8886ae8f1168edda4daa47d69706fddd4e27a795",
+        "ae89ff457a9e7707e2f5ec9b37c7afdc49b2d37a",
+        "f1b6f9d4d6aa5d917f864a83bd1338ceafcccf0d",
+        "676c52cd991d3f9e582e00c531a5ca4bd4ebf676",
+        "7c90c1a28caf5be3262186fa22c811d46331701b",
+        "0fa5cc46f7c0e8a35ec1d5409450f2688605d4e4"
+      ],
+      "absorbedChanges": [
+        "ch_0mx4w711ke3ecf7b3f046",
+        "ch_0mx4xa5k31f35a2d00e43",
+        "ch_0mx4xa6mffb135d16e405",
+        "ch_0mx55kcjsd943904d8c75",
+        "ch_0mx55w4w4d98ab6c1f39f",
+        "ch_0mx55ylfs84aa386af846"
+      ],
+      "resultTree": "df1ad2a8854b9b4d0e3474959a29353ffed9203c",
+      "createdAt": "2026-12-01T22:29:59.728Z"
+    }
+  ]
+}
