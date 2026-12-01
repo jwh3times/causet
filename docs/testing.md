@@ -397,7 +397,7 @@ because their baselines were recorded on SHA-1.
 
 **The generated-history corpus** (ADR-0044 item 1, ADR-0045 decision 13,
 #308) is Git repositories generated from a seed, each run through every N1
-check. `test/generated-histories.test.js` runs it: one history per case by
+and N2 check. `test/generated-histories.test.js` runs it: one history per case by
 default, as part of `npm test`, and 1,000 in `.github/workflows/corpora.yml`:
 
 ```bash
