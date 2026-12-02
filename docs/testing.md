@@ -265,8 +265,11 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
     - a metadata report names the copy's root, reports empty what a native
       repository does not have yet, its dispositions as a registry of
       `causet.dispositions/v1`, and no migration warning (§5.6);
-    - a record the validators accept but import parks is reported unused,
-      with its `parked-fact` warning, where the original uses it (§5.6);
+    - a record the validators accept but import parks for reason `02` or
+      `03` is reported unused, with a `parked-fact` warning whose `reason`
+      names it, where the original uses it (§5.6). Only such a record is
+      put back as the original reports it: a `parked-fact` warning of any
+      other reason, or of none, is a difference;
     - a disputed copy whose ref names empty content is a missing parked blob
       on the copy, where the original finds a malformed record (§5.6);
     - `receipts` and `provenance` list, in any order, the original's records
@@ -275,13 +278,27 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
     - `provenance` is not compared when `HEAD` is detached at a commit no
       name reaches, which has no native commit to read
       ([commits.md §5.1](native-history/commits.md#51-which-commits-and-tags));
-    - a read both sides refuse agrees, whatever each says;
-  - `cst op log` and `cst op show`, which have no original: each must
-    answer, without Git;
+    - a read both sides refuse agrees only when both print a
+      `causet.error/v1` envelope with the same `code`, whatever their
+      messages say; otherwise the problem names both exit codes and both
+      codes, or that a side printed no envelope;
+  - the reads that have no original, each of which must exit 0 without Git
+    and print JSON that parses, compared with nothing: `cst op log --json`,
+    `cst op show --json`, `cst branch --json`, `cst log --json` from the
+    commits the `log` comparison walks, and `cst show --json` of the tags the
+    `show` comparison shows, these last two at most 64 revisions to a process
+    and bounded as the `log` and `show` comparison is. The unit suites run
+    only small histories, so a read that refuses a corpus's history, as
+    `cst log` refused git/git's iso-8859-8 commit, shows only here;
   - after the comparison, the copy written and undone: a new branch, then
     `cst op undo`, then the branch again, then `cst op restore` of the
     import's operation. After each, `cst for-each-ref`, `rev-parse --all`,
-    `branch -a` and `tag` must answer as the original does again. The copy
+    `branch -a` and `tag` must answer as the original does again. An
+    operation's view holds both fact-log chains' heads beside the names
+    ([operations.md §3](native-history/operations.md#3-operations)), so after the
+    restore the copy's own `metadata validate`, `metadata status` and
+    `receipts`, each `--json`, must also print exactly what they printed
+    before the probe, and exit alike. The copy
     is then changed, so only the native-kind mode and the generated
     histories' full imports ask for it: the generated histories' first
     import is imported into again, and the real repositories' full import
@@ -331,10 +348,14 @@ The conformance fixtures and the frozen oracle corpora name no native
 command, so they take part only through the repositories their suites make,
 which this mode imports like any other. `test/native-kind.test.js` checks the
 mode itself: a copy whose objects, `log`, `show`, `branch`, `tag` or
-`receipts` answer otherwise, one whose names an undo leaves otherwise, and a
-refusal it does not list, each fail the test that left the repository; and a
-repository with records, under the current names or the legacy ones, is
-left as its test left it.
+`receipts` answer otherwise, one whose `log`, `branch` or `show` `--json`
+fails or prints no JSON, one whose names an undo leaves otherwise, one whose
+records read otherwise after a restore than before the probe, two refusals
+of a record read with different codes or no envelope, and a refusal import
+makes that it does not list, each fail the test that left the repository; a
+parked record is put back only for reason `02` or `03`; and a repository
+with records, under the current names or the legacy ones, is left as its
+test left it.
 
 **The reftable mode** (#277) runs every suite with the repositories Git
 creates kept in reftable storage, which Git 3.0 is planned to make the

@@ -16,8 +16,10 @@
  * - N2's reads answer as the original does (ADR-0047 decision 17, #428):
  *   `cst branch`, `cst tag`, `cst log` and `cst show` as Git, the records
  *   `cst metadata`, `cst receipts` and `cst provenance` read as the
- *   Git-backed cst, by facts.md's rules, and `cst op log` and `cst op show`
- *   at all; and a copy written, undone and restored answers so again.
+ *   Git-backed cst, by facts.md's rules, two refusals alike only by their
+ *   envelope's `code`; and `cst op log`, `cst op show`, `cst branch`,
+ *   `cst log` and `cst show`, each `--json`, at all; and a copy written,
+ *   undone and restored answers so again, its records as before the probe.
  *
  * A difference between a copy and its original that is known is listed in
  * `KNOWN_DIFFERENCES` against the issue that closes it.
@@ -558,6 +560,16 @@ const REVISIONS = 64;
 /** The ref families whose records the Git-backed cst reads, current and legacy. */
 const RECORD_REFS = ["refs/notes/causet", "refs/causet/", "refs/notes/vcs-lab", "refs/vcs-lab/"];
 
+/** The reasons a parked fact the validators accept is reported unused for (facts.md §5.6). */
+const PARKED_REASONS = ["02", "03"];
+
+/** The copy's record reads the probe's restore must leave as they were. */
+const PROBE_RECORD_READS = [
+  ["metadata", "validate", "--json"],
+  ["metadata", "status", "--json"],
+  ["receipts", "--json"],
+];
+
 /** Who the probe's writes name: an operation's actor (ADR-0047 decisions 3 and 10). */
 const PROBE_ACTOR = ["--actor", "Native Kind <native-kind@example.com>", "--kind", "agent"];
 
@@ -566,10 +578,12 @@ const PROBE_ACTOR = ["--actor", "Native Kind <native-kind@example.com>", "--kind
  * 17, #428): the names `cst branch` and `cst tag` list, the history `cst log`
  * walks and `cst show` shows, each against Git's, and the records `cst
  * metadata`, `cst receipts` and `cst provenance` read, against the
- * Git-backed cst's. `cst op log` and `cst op show` have no original, so they
- * need only answer. With `undo`, the copy is also written and undone, and
- * restored, and its names must then answer as the original's do again: the
- * copy is left changed, so only a caller that reads it no more asks for it.
+ * Git-backed cst's. `cst op log`, `cst op show`, and the `--json` forms of
+ * `cst branch`, `cst log` and `cst show` have no original, so they need only
+ * answer, in JSON. With `undo`, the copy is also written and undone, and
+ * restored, and its names must then answer as the original's do again, and
+ * its own record reads as they did before: the copy is left changed, so only
+ * a caller that reads it no more asks for it.
  * Every `cst` here runs without Git.
  */
 async function compareHistory({ repository, destination, env, where, width, limit, undo, rows, format, id, neutral, inGit, differs, refs, lines }) {
@@ -624,12 +638,30 @@ async function compareHistory({ repository, destination, env, where, width, limi
       });
     }
   }
-  // The operation log has no original: it need only answer, without Git.
-  for (const args of [["op", "log", "--json"], ["op", "show", "--json"]]) {
-    jobs.push(async () => {
-      const answered = await read(destination, args, env);
-      if (answered.status !== 0) report(`cst ${args.join(" ")} exits ${answered.status}: ${answered.stderr}`);
-    });
+  // The reads with no original need only answer, without Git, in JSON: the
+  // operation log, the names, and the history from the tips and tags `log`
+  // and `show` read above, as many at a time and as bounded.
+  const mustAnswer = (args, shown = `cst ${args.join(" ")}`, bound) => jobs.push(async () => {
+    const answered = await read(destination, args, env, bound);
+    if (answered.status !== 0) {
+      report(`${shown} exits ${answered.status ?? "with a signal"}: ${answered.stderr}`);
+      return;
+    }
+    try {
+      JSON.parse(answered.stdout.toString());
+    } catch {
+      report(`${shown} prints no JSON: ${JSON.stringify(answered.stdout.toString().slice(0, 300))}`);
+    }
+  });
+  mustAnswer(["op", "log", "--json"]);
+  mustAnswer(["op", "show", "--json"]);
+  mustAnswer(["branch", "--json"]);
+  for (const [command, objects] of [["log", walked], ["show", tags]]) {
+    for (let at = 0; at < objects.length; at += REVISIONS) {
+      const group = objects.slice(at, at + REVISIONS).filter((object) => rows.has(object));
+      if (group.length === 0) continue;
+      mustAnswer([command, "--json", ...group.map((object) => rows.get(object))], `cst ${command} --json of ${group.length} from ${group[0]}`, limit);
+    }
   }
   await pool(jobs.splice(0), width);
   problems.push(...await compareRecords({ repository, destination, env, where, format, rows, neutral, inGit }));
@@ -657,6 +689,11 @@ async function compareHistory({ repository, destination, env, where, width, limi
     const at = rows.get(commits[0]);
     const operations = await read(destination, ["op", "log", "--json"], env);
     const imported = operations.status === 0 ? JSON.parse(operations.stdout.toString()).operations.at(-1)?.id : undefined;
+    // An operation's view holds both fact-log chains' heads beside the names
+    // (operations.md §3), so a restore puts back the records the copy read
+    // before the probe, as it read them.
+    const recordReads = () => Promise.all(PROBE_RECORD_READS.map((args) => read(destination, args, env)));
+    const before = await recordReads();
     if (await write(["branch", ...PROBE_ACTOR, probe, at]) && await write(["op", "undo", ...PROBE_ACTOR])) {
       stage = ", after cst op undo";
       await pool(nameReads(), width);
@@ -664,6 +701,14 @@ async function compareHistory({ repository, destination, env, where, width, limi
     if (imported && await write(["branch", ...PROBE_ACTOR, probe, at]) && await write(["op", "restore", ...PROBE_ACTOR, imported])) {
       stage = ", after cst op restore";
       await pool(nameReads(), width);
+      (await recordReads()).forEach((after, index) => {
+        const shown = `cst ${PROBE_RECORD_READS[index].join(" ")}${stage}`;
+        if (after.status !== before[index].status) {
+          report(`${shown}: exits ${before[index].status} before the probe and ${after.status} after: ${after.stderr}`);
+        } else if (!after.stdout.equals(before[index].stdout)) {
+          report(`${shown}: ${changed(before[index].stdout.toString("latin1"), after.stdout.toString("latin1"))}`);
+        }
+      });
     }
   }
   return problems;
@@ -756,24 +801,24 @@ async function compareRecords({ repository, destination, env, where, format, row
         report(`${shown}: cst ended with ${answered.status ?? "a signal"}: ${answered.stderr}`);
         continue;
       }
-      // A refusal is the failure envelope, or no document at all; a metadata
-      // report that finds errors is still a document, and exits 1.
-      const documentOf = (output) => {
-        try {
-          const value = JSON.parse(output);
-          return value?.schema === "causet.error/v1" ? null : value;
-        } catch {
-          return null;
-        }
-      };
-      const originalDocument = documentOf(expected.stdout.toString());
-      const got = back(documentOf(answered.stdout.toString()));
+      const fromOriginal = outputOf(expected.stdout.toString());
+      const fromCopy = outputOf(answered.stdout.toString());
+      const originalDocument = fromOriginal.document;
+      const got = back(fromCopy.document);
       // What the copy reports unused, whatever the original made of it.
       if (args[1] === "validate" && got !== null) unused = unusedRecords(structuredClone(got));
       if (originalDocument === null || got === null) {
-        // Both refused, for reasons that need not read alike.
-        if (originalDocument === null && got === null && expected.status !== 0 && answered.status !== 0) continue;
-        report(`${shown}: the original exits ${expected.status}, the copy ${answered.status}: ${expected.stderr}${expected.stdout.toString().slice(0, 300)} against ${answered.stderr}${answered.stdout.toString().slice(0, 300)}`);
+        const said = `${expected.stderr}${expected.stdout.toString().slice(0, 300)} against ${answered.stderr}${answered.stdout.toString().slice(0, 300)}`;
+        // Both refused: they agree when they fail for the same reason, which
+        // is the envelope's `code`, though their messages need not read
+        // alike.
+        if (originalDocument === null && got === null && expected.status !== 0 && answered.status !== 0) {
+          if (fromOriginal.code !== null && fromOriginal.code === fromCopy.code) continue;
+          const shownCode = (code) => (code === null ? "no envelope" : `code ${code}`);
+          report(`${shown}: both refuse, the original exiting ${expected.status} with ${shownCode(fromOriginal.code)}, the copy ${answered.status} with ${shownCode(fromCopy.code)}: ${said}`);
+          continue;
+        }
+        report(`${shown}: the original exits ${expected.status}, the copy ${answered.status}: ${said}`);
         continue;
       }
       // Two documents are compared whatever their exit codes, each
@@ -803,14 +848,36 @@ async function compareRecords({ repository, destination, env, where, format, row
 }
 
 /**
+ * A record read's output, as a `document`, or as a refusal: a
+ * `causet.error/v1` envelope, whose `code` is kept, or no JSON at all, which
+ * has none. A metadata report that finds errors is still a document, and
+ * exits 1.
+ */
+function outputOf(output) {
+  let value;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    return { document: null, code: null };
+  }
+  if (value?.schema === "causet.error/v1") {
+    return { document: null, code: typeof value.code === "string" ? value.code : null };
+  }
+  return { document: value, code: null };
+}
+
+/**
  * The copy's metadata report as the original makes it: facts.md §5.6 reports
- * a parked fact the validators accept, such as a record holding a fraction,
- * unused, with a `parked-fact` warning, where the original uses it. Each such
- * record is put back as the original reports it, valid and counted as
- * accepted, and its warning removed; every other difference stays.
+ * a parked fact of reason `02` or `03` the validators accept, such as a
+ * record holding a fraction, unused, with a `parked-fact` warning naming its
+ * reason, where the original uses it. Each such record is put back as the
+ * original reports it, valid and counted as accepted, and its warning
+ * removed; every other difference stays, a `parked-fact` warning of any
+ * other reason, or of none, included.
  */
 export function withoutParkedFacts(report) {
-  const parked = (report?.diagnostics ?? []).filter((diagnostic) => diagnostic.code === "parked-fact");
+  const parked = (report?.diagnostics ?? []).filter((diagnostic) => diagnostic.code === "parked-fact"
+    && PARKED_REASONS.includes(diagnostic.reason));
   if (parked.length === 0) return report;
   const notes = report.scopes?.sharedPortable?.notes;
   const adjust = (holder, name, by) => {
@@ -1066,16 +1133,34 @@ export function differences(wanted, got, limit = 5) {
  * line that differs, at most 300 characters of each.
  */
 function textDifference(wanted, got) {
+  const { left, right, from } = firstDifference(wanted, got);
+  return `git answers ${left}, cst ${right}${from}`;
+}
+
+/**
+ * How `after`, a copy's answer after the probe, differs from `before`, its
+ * answer before it, as `textDifference` shows it.
+ */
+function changed(before, after) {
+  const { left, right, from } = firstDifference(before, after);
+  return `prints ${left} before the probe and ${right} after${from}`;
+}
+
+/** Both texts from the first line that differs, at most 300 characters of each, quoted. */
+function firstDifference(left, right) {
   let start = 0;
   let line = 1;
-  for (let at = 0; at < Math.min(wanted.length, got.length) && wanted[at] === got[at]; at++) {
-    if (wanted[at] === "\n") {
+  for (let at = 0; at < Math.min(left.length, right.length) && left[at] === right[at]; at++) {
+    if (left[at] === "\n") {
       start = at + 1;
       line += 1;
     }
   }
-  const from = line > 1 ? ` (from line ${line})` : "";
-  return `git answers ${JSON.stringify(wanted.slice(start, start + 300))}, cst ${JSON.stringify(got.slice(start, start + 300))}${from}`;
+  return {
+    left: JSON.stringify(left.slice(start, start + 300)),
+    right: JSON.stringify(right.slice(start, start + 300)),
+    from: line > 1 ? ` (from line ${line})` : "",
+  };
 }
 
 /**

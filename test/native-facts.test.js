@@ -607,6 +607,7 @@ test("a record the validators accept but import parks, such as one holding a fra
   assert.equal(parked[0].severity, "warning");
   assert.equal(parked[0].subject, "prov_fraction0001");
   assert.match(parked[0].message, /reason 02/);
+  assert.equal(parked[0].reason, "02", "the reason is a property too");
   // A warning: validate passes, and --strict refuses it.
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate"]).status, 0);
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate", "--strict"]).status, 1);

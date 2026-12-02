@@ -56,7 +56,7 @@ pub struct NativeInventory<'a> {
   dispositions: Vec<Value>,
   /// The digests of the parked records the containers hold, with why each
   /// is parked.
-  unused: HashMap<String, String>,
+  unused: HashMap<String, Reason>,
   /// Git ID → the ID the report shows it as, once looked up.
   shown: RefCell<HashMap<String, String>>,
 }
@@ -125,16 +125,6 @@ fn in_writer_order(record: Value) -> Value {
   Value::Object(object)
 }
 
-/// Why a parked fact is parked, as a report says it.
-fn why(reason: Reason) -> &'static str {
-  match reason {
-    Reason::Unreadable => "reason 01, a note import cannot read",
-    Reason::Untaken => "reason 02, a record import cannot take",
-    Reason::Repeated => "reason 03, a repeated copy",
-    Reason::Disputed => "reason 04, a disputed copy",
-  }
-}
-
 impl<'a> NativeInventory<'a> {
   pub fn open(repository: &'a Repository, root: &Path) -> GitResult<NativeInventory<'a>> {
     let legacy = causet_import::uses_legacy_names(repository.snapshot.refs.iter().map(|entry| entry.name.as_slice()));
@@ -174,7 +164,7 @@ impl<'a> NativeInventory<'a> {
         Fact::Parked { reason, place, bytes, .. } => {
           let place = lossy(&place);
           if let Ok(raw) = json::parse(&lossy(&bytes)) {
-            self.unused.insert(record_digest(&place, &raw), why(reason).to_string());
+            self.unused.insert(record_digest(&place, &raw), reason);
           }
           records.entry(place).or_default().push(lossy(&bytes));
         }
@@ -532,7 +522,7 @@ impl Inventory for NativeInventory<'_> {
     Ok(Value::Object(identity))
   }
 
-  fn unused(&self) -> HashMap<String, String> {
+  fn unused(&self) -> HashMap<String, Reason> {
     self.unused.clone()
   }
 
