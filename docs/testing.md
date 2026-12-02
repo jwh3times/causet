@@ -1866,7 +1866,9 @@ the generated-history corpus and the real repositories, on Ubuntu and
 Windows: weekly on `main`, on manual dispatch, from `release-gates.yml` when a
 version is promoted to stable, and for a pull request that changes a corpus, the
 workflow, or the native import, store or history crates, since only the
-corpora measure what a store holds (#437).
+corpora measure what a store holds (#437), or the native-kind comparison
+(`test-support/native-kind.js`) every corpus copy is held to, since only the
+corpora hold it to histories that size (#535).
 Its jobs have a 90-minute timeout, about twice the slowest run
 measured, except git/git's, which has 300 minutes.
 `.github/workflows/rotating-corpus.yml` runs the generated-history corpus on

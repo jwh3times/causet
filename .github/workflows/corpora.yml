@@ -42,6 +42,8 @@ on:
       - "test-support/generated-history-check.js"
       - "test/generated-histories.test.js"
       - "test-support/import-checks.js"
+      # The comparison every corpus copy is held to (compareCopy).
+      - "test-support/native-kind.js"
       - "test-support/real-repositories.js"
       - "test-support/real-repository-check.js"
       - "test-support/storage-gate.js"
