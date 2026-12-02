@@ -136,8 +136,17 @@ pub struct NativeCommits<'a> {
 }
 
 impl CommitReads for NativeCommits<'_> {
+  /// A revision that names no commit is refused as the Git-backed
+  /// repository refuses it (`resolve_revision`), so both kinds say alike.
   fn resolve(&self, revision: &str) -> GitResult<String> {
-    Ok(native_log::commit_named(self.repository, revision)?.hex())
+    match native_log::commit_named(self.repository, revision) {
+      Ok(id) => Ok(id.hex()),
+      Err(error) if error.code == "not-found" => Err(GitError::new(
+        "revision-not-resolved",
+        format!("Git revision '{revision}' did not resolve to a commit."),
+      )),
+      Err(error) => Err(error),
+    }
   }
 
   fn reachable(&self, revision: &str) -> GitResult<Vec<String>> {
