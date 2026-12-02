@@ -9,6 +9,12 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.5] - 2026-12-02
+
+### Changed
+
+- Name the native-kind comparison in `corpora.yml's` trigger comment (#538)
+
 ## [0.36.4] - 2026-12-02
 
 ### Changed
