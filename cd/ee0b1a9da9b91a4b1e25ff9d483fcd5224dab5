@@ -1,0 +1,25 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mx6j5gs9c101da563349",
+      "mode": "compact",
+      "sourceRef": "chore/corpora-header-comment",
+      "sourceHead": "91090c061624539648173dc82c5fce86ef841278",
+      "sourceSubject": "chore: name the native-kind comparison in corpora.yml's trigger comment",
+      "targetBefore": "58df7162b088d256de06695f01c0c3c3139292f3",
+      "landingCommit": "cdee0b1a9da9b91a4b1e25ff9d483fcd5224dab5",
+      "base": "58df7162b088d256de06695f01c0c3c3139292f3",
+      "absorbedCommits": [
+        "91090c061624539648173dc82c5fce86ef841278"
+      ],
+      "absorbedChanges": [
+        "ch_0mx6cdp6e2d30133cca2a"
+      ],
+      "resultTree": "9d6bb0b41b939cc9f71ff5ca4300906e602ea84a",
+      "createdAt": "2026-12-02T19:39:52.076Z"
+    }
+  ]
+}
