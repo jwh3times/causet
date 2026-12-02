@@ -247,29 +247,34 @@ for (const [command, shown] of [
 }
 
 /**
- * A CLI whose copy-side `cst metadata <subcommand>` is rewritten as
- * `rewrite` says (`rewritingCli`'s `alter` or `status`) once `cst op
- * restore` has run: the restore did not bring the facts' heads back.
+ * A CLI whose copy-side record read `command` (its first arguments, such as
+ * `["metadata", "status"]`) is rewritten as `rewrite` says (`rewritingCli`'s
+ * `alter` or `status`) once `cst op restore` has run: the restore did not
+ * bring the facts' heads back.
  */
-function afterRestoreCli(subcommand, rewrite) {
+function afterRestoreCli(command, rewrite) {
   const marker = path.join(scratch(), "restored");
   return rewritingCli({
     when: `(args) => {
       if (args[0] === "op" && args[1] === "restore") fs.writeFileSync(${JSON.stringify(marker)}, "");
-      return args[0] === "metadata" && args[1] === ${JSON.stringify(subcommand)} && !process.env.GIT_DIR && fs.existsSync(${JSON.stringify(marker)});
+      return ${JSON.stringify(command)}.every((arg, at) => args[at] === arg) && !process.env.GIT_DIR && fs.existsSync(${JSON.stringify(marker)});
     }`,
     ...rewrite,
   });
 }
 
+const oneByteMore = { alter: "(args, out) => Buffer.concat([out, Buffer.from(' ')])" };
+
 test("a native copy whose records read otherwise after cst op restore than before the probe fails the test that left the repository", () => {
-  // A read that prints one byte more after the restore.
-  const printed = runSuite("plain", { CAUSET_CLI: afterRestoreCli("validate", { alter: "(args, out) => Buffer.concat([out, Buffer.from(' ')])" }) });
-  assert.notEqual(printed.status, 0, printed.stdout);
-  assert.match(printed.stdout, /cst metadata validate --json, after cst op restore: prints .* before the probe and .* after/);
-  assert.doesNotMatch(printed.stdout, /cst metadata status --json, after cst op restore/);
+  // Each read the restore must leave alike, printing one byte more after it.
+  for (const command of [["metadata", "validate"], ["receipts"]]) {
+    const printed = runSuite("plain", { CAUSET_CLI: afterRestoreCli(command, oneByteMore) });
+    assert.notEqual(printed.status, 0, printed.stdout);
+    assert.match(printed.stdout, new RegExp(String.raw`cst ${command.join(" ")} --json, after cst op restore: prints .* before the probe and .* after`), printed.stdout);
+    assert.doesNotMatch(printed.stdout, /cst metadata status --json, after cst op restore/);
+  }
   // A read that prints the same but exits otherwise.
-  const exited = runSuite("plain", { CAUSET_CLI: afterRestoreCli("status", { status: 1 }) });
+  const exited = runSuite("plain", { CAUSET_CLI: afterRestoreCli(["metadata", "status"], { status: 1 }) });
   assert.notEqual(exited.status, 0, exited.stdout);
   assert.match(exited.stdout, /cst metadata status --json, after cst op restore: exits 0 before the probe and 1 after/);
 });

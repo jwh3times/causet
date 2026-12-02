@@ -169,9 +169,11 @@ test("cst provenance of a revision that names no commit, an unborn HEAD's includ
       assert.equal(envelope.code, "revision-not-resolved", `${side}: ${shown}`);
       assert.equal(envelope.message, `Git revision '${revision}' did not resolve to a commit.`, `${side}: ${shown}`);
     }
-    // A person reads the same refusal.
+    // A person reads the same refusal, naming the revision.
     const human = (cwd, read) => read(cwd, ["provenance", ...args]).stderr;
-    assert.equal(human(copy, cstWithoutGit), human(original, (cwd, rest) => cst(cwd, rest, {})), shown);
+    const told = human(original, (cwd, rest) => cst(cwd, rest, {}));
+    assert.match(told, new RegExp(`Git revision '${revision}' did not resolve to a commit\\.`), shown);
+    assert.equal(human(copy, cstWithoutGit), told, shown);
   }
 });
 
