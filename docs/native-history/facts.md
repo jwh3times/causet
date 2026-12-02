@@ -496,7 +496,9 @@ Git-backed report with the same validators, over the same records:
   original reports is reported alike. A parked fact of reason `02` or `03`
   that the validators accept, such as a record holding a fraction, is
   reported unused with a `parked-fact` warning naming its reason, since no
-  reader uses it (§3.3).
+  reader uses it (§3.3). Beside its `attachment`, the warning carries the
+  reason as a property, `reason`, its two digits as a string (`"02"` or
+  `"03"`), so a reader need not parse the message for it.
 - **The quarantine** is the local chain's parked facts of reason `04`, and
   **the dispositions** its disposition facts, as Git records, in order of
   `decidedAt`, then of `id`, in a registry of `causet.dispositions/v1`. A

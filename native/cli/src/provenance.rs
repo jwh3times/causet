@@ -225,7 +225,17 @@ pub fn provenance(parsed: &Parsed, source: &dyn RecordSource, reads: &dyn Commit
     .cloned()
     .unwrap_or_else(|| "HEAD".into());
   let commits = if parsed.truthy("all") {
-    reads.reachable(&revision)?
+    // A revision that names no commit, an unborn HEAD's included, is refused
+    // as it is without `--all`, not as the walk's failure: the Git-backed
+    // walk is `git rev-list`, whose failure says nothing a native
+    // repository could say alike.
+    match reads.reachable(&revision) {
+      Ok(commits) => commits,
+      Err(error) => {
+        reads.resolve(&revision)?;
+        return Err(error);
+      }
+    }
   } else {
     vec![reads.resolve(&revision)?]
   };

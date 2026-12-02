@@ -137,6 +137,46 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
+test("cst provenance of a revision that names no commit, an unborn HEAD's included, with --all or not, refuses alike on the original and the copy", () => {
+  const history = makeHistory();
+  // A repository whose HEAD names a branch with no commit, as some suites
+  // leave one: its notes ref holds records, its HEAD nothing.
+  const unborn = path.join(history.root, "unborn");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: unborn, env: testEnv({}), encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  fs.mkdirSync(unborn);
+  git("init", "-q", "-b", "main", `--object-format=${history.format}`);
+  git("fetch", "-q", history.repo, "refs/notes/causet:refs/notes/causet", "main:refs/heads/kept");
+  git("symbolic-ref", "HEAD", "refs/heads/nothing");
+  const imported = cst(history.root, ["import", "unborn", "unborn-native"]);
+  assert.equal(imported.status, 0, imported.stderr);
+  const cases = [
+    [unborn, path.join(history.root, "unborn-native"), "HEAD", []],
+    [unborn, path.join(history.root, "unborn-native"), "HEAD", ["--all"]],
+    [history.repo, history.native, "nosuch", ["nosuch"]],
+    [history.repo, history.native, "nosuch", ["nosuch", "--all"]],
+  ];
+  for (const [original, copy, revision, args] of cases) {
+    const shown = ["provenance", ...args, "--json"].join(" ");
+    const expected = cst(original, ["provenance", ...args, "--json"], {});
+    const answered = cstWithoutGit(copy, ["provenance", ...args, "--json"]);
+    for (const [side, result] of [["original", expected], ["copy", answered]]) {
+      assert.equal(result.status, 1, `${side}: ${shown}: ${result.stdout}${result.stderr}`);
+      const envelope = JSON.parse(result.stdout);
+      assert.equal(envelope.code, "revision-not-resolved", `${side}: ${shown}`);
+      assert.equal(envelope.message, `Git revision '${revision}' did not resolve to a commit.`, `${side}: ${shown}`);
+    }
+    // A person reads the same refusal, naming the revision.
+    const human = (cwd, read) => read(cwd, ["provenance", ...args]).stderr;
+    const told = human(original, (cwd, rest) => cst(cwd, rest, {}));
+    assert.match(told, new RegExp(`Git revision '${revision}' did not resolve to a commit\\.`), shown);
+    assert.equal(human(copy, cstWithoutGit), told, shown);
+  }
+});
+
 test("cst provenance reads the facts naming each commit from a catalog, rebuilt when deleted and rewritten when damaged", () => {
   // ADR-0047 decision 14 (#421). A catalog derived from objects the store
   // no longer holds alone is covered by "recording a fact changes no native
@@ -569,6 +609,7 @@ test("a record the validators accept but import parks, such as one holding a fra
   assert.equal(parked[0].severity, "warning");
   assert.equal(parked[0].subject, "prov_fraction0001");
   assert.match(parked[0].message, /reason 02/);
+  assert.equal(parked[0].reason, "02", "the reason is a property too");
   // A warning: validate passes, and --strict refuses it.
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate"]).status, 0);
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate", "--strict"]).status, 1);
