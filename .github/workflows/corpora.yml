@@ -17,8 +17,10 @@ name: corpora
 # It runs weekly on main, on manual dispatch, from release-gates.yml when a
 # version is promoted to stable (release gate 11, on that version's tag), and for a pull request that changes
 # the corpus, this file, or the native crates import writes through: what a
-# store holds, and so its bytes, are only measured here (#437). Timings are
-# reported by the runner, never checked.
+# store holds, and so its bytes, are only measured here (#437). It also runs
+# for one that changes the native-kind comparison every corpus copy is held to
+# (test-support/native-kind.js), which only the corpora hold to histories that
+# size (#535). Timings are reported by the runner, never checked.
 
 on:
   workflow_dispatch:
