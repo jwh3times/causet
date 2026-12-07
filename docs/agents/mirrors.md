@@ -49,9 +49,12 @@ lists, and comments. Block scalars, control characters other than tab, and any
 other line shape are rejected before any output changes.
 
 The generator emits `name`, `description`, and `developer_instructions` in
-the corresponding TOML file, plus `sandbox_mode = "read-only"` when a `tools`
-list names no file-writing tool (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`).
-Claude-specific `model`, `color`, and tool fields are otherwise omitted.
+the corresponding TOML file. When a `tools` list names no file-writing tool
+(`Write`, `Edit`, `MultiEdit`, `NotebookEdit`), `developer_instructions` opens
+with a line saying the agent only reads. That is advice, not enforcement:
+Codex runs a subagent in its parent's sandbox and ignores a custom agent
+file's `sandbox_mode`. Claude-specific `model`, `color`, and tool fields are
+otherwise omitted.
 Instruction bodies use a literal multiline TOML string, preserving backslashes
 and double quotes and normalizing CRLF to LF; the closing `'''` follows the
 body's last line. A body a literal string cannot hold (one containing `'''`
