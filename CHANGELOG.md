@@ -9,6 +9,12 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.7] - 2026-12-07
+
+### Changed
+
+- docs: a read-only Codex agent is told it only reads; there is no read-only sandbox (#541)
+
 ## [0.36.6] - 2026-12-07
 
 ### Changed
