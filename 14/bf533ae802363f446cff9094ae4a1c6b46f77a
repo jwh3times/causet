@@ -20,6 +20,24 @@
       ],
       "resultTree": "c2adc680c3d9fc6c54ed99eeb77132b6cda97f85",
       "createdAt": "2026-12-07T19:55:22.346Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0mxdowoe0d0f2e504b753",
+      "commit": "14bf533ae802363f446cff9094ae4a1c6b46f77a",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "claude-opus-5-5"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "887b527d8bd435f45d99f9ac8885ead701faae76"
+      ],
+      "createdAt": "2026-12-07T19:55:22.872Z"
     }
   ]
 }
