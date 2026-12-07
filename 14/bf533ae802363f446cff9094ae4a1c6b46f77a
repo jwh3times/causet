@@ -1,0 +1,25 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxdownxh59183c274399",
+      "mode": "compact",
+      "sourceRef": "docs/codex-agent-sandbox",
+      "sourceHead": "887b527d8bd435f45d99f9ac8885ead701faae76",
+      "sourceSubject": "docs: a read-only Codex agent is told it only reads; there is no read-only sandbox",
+      "targetBefore": "a99f79b0ec25c42d1691ec4f4f250be5a33f8699",
+      "landingCommit": "14bf533ae802363f446cff9094ae4a1c6b46f77a",
+      "base": "a99f79b0ec25c42d1691ec4f4f250be5a33f8699",
+      "absorbedCommits": [
+        "887b527d8bd435f45d99f9ac8885ead701faae76"
+      ],
+      "absorbedChanges": [
+        "ch_0mxdnkdpk619678418cb7"
+      ],
+      "resultTree": "c2adc680c3d9fc6c54ed99eeb77132b6cda97f85",
+      "createdAt": "2026-12-07T19:55:22.346Z"
+    }
+  ]
+}
