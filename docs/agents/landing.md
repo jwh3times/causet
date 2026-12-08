@@ -92,6 +92,13 @@ owner says to land:
   `chore/take-skills` branch opened by the `jwh3times/skills` Consumers workflow: the workflow
   commits with plain Git, so its landing has nothing to carry and `cst provenance HEAD` printing
   "No provenance has been declared for the commits inspected." is expected.
+- **A `chore/take-skills` PR is rebuilt while it is open.** The Consumers workflow force-pushes it
+  onto each new `main`, re-pinning `skills-lock.json` to the newest upstream commit each time, and
+  can bring new upstream content after the owner was told what it held (#543 was rebuilt three
+  times in two hours; #545 took new content after the owner had seen it). Before landing one,
+  compare its head with the head the owner was shown. A rebuild onto a new `main` whose own diff
+  (`git diff <head>^ <head>`) is unchanged apart from the pinned commit in `skills-lock.json` is the
+  same change; new content is a commit the approval did not cover, so stop and ask.
 - **Diverged notes.** When the local `refs/notes/causet` and origin's have both moved,
   `cst fetch origin` imports origin's records and writes a merge, after which the push is a fast
   forward. Fast-forward local `main` to `origin/main` before `cst merge`.
