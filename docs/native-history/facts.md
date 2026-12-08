@@ -76,6 +76,8 @@ state 00:
   record                    the rest of the body: the record in canonical JSON
 state 01:
   reason    u8              §3.3
+  reason 02:
+    cause   u8              why import could not take the record (§3.3)
   place     bytes           where the original held it (§3.3)
   id        optional bytes  the logical ID it carries
   bytes                     the rest of the body, byte for byte
@@ -142,6 +144,26 @@ with its fan-out removed, in lowercase hex. A record's JSON text is the bytes
 of its element of the container's `records` array, from its first byte to
 its last. A parked fact is never translated, names nothing, and has no
 actor.
+
+A parked fact of reason `02` holds its **cause**, the byte after its reason:
+why import could not take the record. It is the first of these checks the
+record fails, in this order (§5.2, 2):
+
+| Cause | Name | The record |
+| --- | --- | --- |
+| `01` | `invalid` | the validators refuse it: not of a note-record family, of a version this build does not know, or invalid by its schema |
+| `02` | `non-canonical` | the validators accept it, but it is outside the canonical profile: it holds a fraction, a number beyond 2^53 − 1, or negative zero |
+| `03` | `missing-object` | its attachment, or an object one of its object IDs names, is one the store does not hold |
+
+A parked fact of reason `02` with no cause, or with cause `00` or
+`04`–`ff`, is corrupt, as an unknown reason is. A parked fact of any other
+reason holds no cause. The causes are kept in one place, `Cause` in
+`native/history/src/fact.rs`. The cause tells a record parked on purpose from
+an import bug: the
+original's `metadata validate` reports a missing attachment or referenced
+object as an error, and the copy runs the same validators against its own
+store, so a record parked as `missing-object` that the copy's validators
+accept names an object Git holds and the store does not.
 
 ### 3.4 Scope
 
@@ -289,7 +311,7 @@ The entry imported from the second notes commit, which replaced the record of
 ```
 01                                                                  scope: shared
 01                                                                  parents: 1
-0148485d721abf632766e5c4085e6fd4282f2cc9aebee4f3acceb2c7bf1f08fa5e    the first notes commit's entry
+016aaf5d41520d346c8446321544baa882b3e154766fa6b4cb417a6394778cdddc    the first notes commit's entry
 01                                                                  adds: 1
 01ca02fe39fb7ee0c598c1fa9ce10caf584de19a00ea71568dd2f9f5f3d7da8ed5    the reviewed copy
 01                                                                  retires: 1
@@ -303,7 +325,7 @@ c8e2d69204                                                          time 1112912
 fe5c                                                                offset −420
 ```
 
-Its ID is `39deba682a85f74b9faafec22565ab90c4355eb7493f25d436cf990141a10409`.
+Its ID is `4bdf04e317551be65133573a27fc90d6e7f822f2f5185a6c019d12e73238583e`.
 At it, the reviewed copy and the parked fact of an unknown version that the
 first entry added are current. The record of §3.5 is retired: still held,
 and no longer current.
@@ -417,7 +439,7 @@ store holds. Each note gives facts:
    valid by its schema, inside the
    canonical profile, and every object ID it holds, and its attachment,
    naming an object the store holds. Otherwise it is a parked fact of reason
-   `02`.
+   `02`, whose cause is the first of those checks it fails (§3.3).
 3. **A record that gives a fact an earlier record of the tree gave,** in
    the same text or not, also gives a parked fact of reason `03`, so its
    logical ID stays conflicted. Notes are read in byte order of path, and a
@@ -498,7 +520,11 @@ Git-backed report with the same validators, over the same records:
   reported unused with a `parked-fact` warning naming its reason, since no
   reader uses it (§3.3). Beside its `attachment`, the warning carries the
   reason as a property, `reason`, its two digits as a string (`"02"` or
-  `"03"`), so a reader need not parse the message for it.
+  `"03"`), so a reader need not parse the message for it. A reason-`02`
+  warning also carries the cause by its name, `cause` (`"non-canonical"`),
+  and its message names it, as in "reason 02, a record import cannot take:
+  outside the canonical profile". A reason-`03` warning has no `cause`
+  property.
 - **The quarantine** is the local chain's parked facts of reason `04`, and
   **the dispositions** its disposition facts, as Git records, in order of
   `decidedAt`, then of `id`, in a registry of `causet.dispositions/v1`. A
@@ -551,9 +577,9 @@ of `vectors` has `name`, `object` and `body` in hex, and:
   `id`, since a view is part of an operation.
 
 The facts are the record of §3.5, a record of an unknown version beside it in
-the first note, parked by reason `02`, the reviewed copy, and the
-disposition, whose digests are those of the two copies. The entries are the
-two notes commits', each committed by
+the first note, parked by reason `02` with cause `invalid`, the reviewed copy,
+and the disposition, whose digests are those of the two copies. The entries
+are the two notes commits', each committed by
 `C O Mitter <committer@example.com>` at −0700, at 1112912100 and
 1112912200, and the local chain's.
 

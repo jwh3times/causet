@@ -8,7 +8,7 @@
 
 use crate::action::{ActionActor, Time};
 use crate::commit::{claimed, last_line, split};
-use crate::fact::{Fact, Reason};
+use crate::fact::{Cause, Fact, Reason};
 use crate::signature::Signature;
 use causet_model::canonical::canonical_json;
 use causet_model::json::{self, Object, Value};
@@ -61,8 +61,8 @@ pub fn facts_of_notes(
       let id = member_text(&record, "id").map(String::into_bytes);
       let parked = match fact_of_record(&record, &note.attachment, format, &mut native) {
         // A fact given before is a repeated copy (§5.2, 3).
-        Some(fact) => (!give(fact)).then_some(Reason::Repeated),
-        None => Some(Reason::Untaken),
+        Ok(fact) => (!give(fact)).then_some(Reason::Repeated),
+        Err(cause) => Some(Reason::Untaken(cause)),
       };
       if let Some(reason) = parked {
         give(Fact::Parked { reason, place: place.clone(), id, bytes: text });
@@ -150,37 +150,41 @@ fn collect_ids(value: &Value, path: &str, fields: &HashSet<&str>, found: &mut Ve
   }
 }
 
-/// The object IDs of a record import can take (§5.2, 2), or `None` when it
-/// cannot: of a note-record family in a version this build knows, valid by
-/// its schema with its attachment, inside the canonical profile, and with
-/// its attachment and every object ID naming an object `held` says the store
-/// holds. The fact derivation and the roots both ask this, so they agree.
+/// The object IDs of a record import can take (§5.2, 2), or why it cannot
+/// (§3.3), the first of these checks it fails: of a note-record family in a
+/// version this build knows and valid by its schema with its attachment;
+/// inside the canonical profile; and with its attachment and every object
+/// ID naming an object `held` says the store holds. The fact derivation and
+/// the roots both ask this, so they agree.
 fn acceptance(
   record: &Value,
   attachment: &str,
   format: &str,
   held: &mut impl FnMut(&str) -> bool,
-) -> Option<Vec<(String, String)>> {
+) -> Result<Vec<(String, String)>, Cause> {
   let Value::Object(members) = record else {
-    return None;
+    return Err(Cause::Invalid);
   };
   let mut attached = members.clone();
   attached.set("attachedTo", json::string(attachment));
-  if !validate_note_record(Some(&Value::Object(attached)), format).is_empty() || canonical_json(record).is_err() {
-    return None;
+  if !validate_note_record(Some(&Value::Object(attached)), format).is_empty() {
+    return Err(Cause::Invalid);
+  }
+  if canonical_json(record).is_err() {
+    return Err(Cause::NonCanonical);
   }
   let ids = object_ids(record);
-  (held(attachment) && ids.iter().all(|(_, id)| held(id))).then_some(ids)
+  if held(attachment) && ids.iter().all(|(_, id)| held(id)) { Ok(ids) } else { Err(Cause::MissingObject) }
 }
 
 /// The fact a record gives when import can take it, its object IDs the
-/// native IDs of what they name (§3.2), or `None` when it cannot.
+/// native IDs of what they name (§3.2), or why it cannot.
 fn fact_of_record(
   record: &Value,
   attachment: &str,
   format: &str,
   native: &mut impl FnMut(&str) -> Option<NativeId>,
-) -> Option<Fact> {
+) -> Result<Fact, Cause> {
   let mut natives: HashMap<String, NativeId> = HashMap::new();
   let mut lookup = |id: &str| {
     if natives.contains_key(id) {
@@ -202,9 +206,11 @@ fn fact_of_record(
   names.dedup();
   let fields: HashSet<String> = ids.into_iter().map(|(field, _)| field).collect();
   let translated = translate(record, "", &fields, &natives);
-  let canonical = canonical_json(&translated).ok()?;
-  let schema = member_text(record, "schema")?.into_bytes();
-  Some(Fact::Record { schema, actor: None, subject: Some(subject), names, record: canonical.into_bytes() })
+  // Translating swaps one ID string for another, and a valid record has a
+  // string schema, so neither can fail where acceptance passed.
+  let canonical = canonical_json(&translated).expect("a record inside the profile stays inside it translated");
+  let schema = member_text(record, "schema").expect("a valid record has a string schema").into_bytes();
+  Ok(Fact::Record { schema, actor: None, subject: Some(subject), names, record: canonical.into_bytes() })
 }
 
 /// A record with the object ID at each of `fields` (dotted paths, arrays
@@ -243,7 +249,7 @@ pub fn roots_of_notes(notes: &[Note], format: &str, held: impl Fn(&str) -> bool)
       continue;
     };
     for (record, _) in records {
-      let Some(ids) = acceptance(&record, &note.attachment, format, &mut |id| held(id)) else {
+      let Ok(ids) = acceptance(&record, &note.attachment, format, &mut |id| held(id)) else {
         continue;
       };
       let resolution = member_text(&record, "schema").is_some_and(|schema| canonical_schema(&schema) == RESOLUTION_SCHEMA);

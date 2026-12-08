@@ -3,7 +3,7 @@
 //! and a parked fact for a note it cannot read, a record it cannot take, and
 //! a repeated copy.
 
-use causet_history::fact::{Fact, Reason};
+use causet_history::fact::{Cause, Fact, Reason};
 use causet_history::notes::{Note, facts_of_notes};
 use causet_model::json::{self, Value};
 use causet_store::id::NativeId;
@@ -144,21 +144,64 @@ fn a_note_that_is_not_content_gives_no_fact_as_the_git_backed_reader_reads_none(
 #[test]
 fn a_record_import_cannot_take_is_parked_with_its_text_as_the_note_holds_it() {
   let missing = "0123456789abcdef0123456789abcdef01234567";
-  let unheld = provenance("prov_unheld", missing);
+  let unheld = carried_from("prov_unheld", missing);
   let invalid = r#"{ "schema" : "causet.provenance/v1", "type": "provenance", "id": "prov_invalid" }"#;
-  let not_canonical = r#"{"schema":"causet.provenance/v1","id":"prov_fraction","n":1.5}"#;
-  let note = container(&format!("{unheld}, {invalid},{not_canonical}"));
+  let invalid_fraction = r#"{"schema":"causet.provenance/v1","id":"prov_invalid_fraction","n":1.5}"#;
+  let note = container(&format!("{unheld}, {invalid},{invalid_fraction}"));
   let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(note) }], "sha1", held);
   let place = EXAMPLE_GIT.as_bytes().to_vec();
   assert_eq!(
     parked(&facts),
     vec![
-      (Reason::Untaken, place.clone(), Some(b"prov_unheld".to_vec()), unheld.into_bytes()),
-      (Reason::Untaken, place.clone(), Some(b"prov_invalid".to_vec()), invalid.as_bytes().to_vec()),
-      (Reason::Untaken, place, Some(b"prov_fraction".to_vec()), not_canonical.as_bytes().to_vec()),
+      (Reason::Untaken(Cause::MissingObject), place.clone(), Some(b"prov_unheld".to_vec()), unheld.into_bytes()),
+      (Reason::Untaken(Cause::Invalid), place.clone(), Some(b"prov_invalid".to_vec()), invalid.as_bytes().to_vec()),
+      (Reason::Untaken(Cause::Invalid), place, Some(b"prov_invalid_fraction".to_vec()), invalid_fraction.as_bytes().to_vec()),
     ]
   );
   assert_eq!(facts.len(), 3);
+}
+
+/// A provenance record of the example commit carried from `from`.
+fn carried_from(id: &str, from: &str) -> String {
+  provenance(id, EXAMPLE_GIT)
+    .replace(r#""origin":"declared","carriedFrom":[]"#, &format!(r#""origin":"carried","carriedFrom":["{from}"]"#))
+}
+
+/// A provenance record valid by its schema, with one more member.
+fn provenance_with(id: &str, commit: &str, extra: &str) -> String {
+  let record = provenance(id, commit);
+  format!("{},{extra}}}", &record[..record.len() - 1])
+}
+
+/// The cause of the one parked fact the record gives on a note attached to
+/// `attachment`.
+fn cause_of(attachment: &str, record: &str) -> Cause {
+  let facts = facts_of_notes(&[Note { attachment: attachment.into(), bytes: Some(container(record)) }], "sha1", held);
+  match parked(&facts).as_slice() {
+    [(Reason::Untaken(cause), ..)] => *cause,
+    other => panic!("{record}: {other:?}"),
+  }
+}
+
+#[test]
+fn a_parked_record_names_the_first_check_it_fails_as_its_cause() {
+  let missing = "0123456789abcdef0123456789abcdef01234567";
+  // Check 1: the validators refuse it, here a version this build does not know.
+  let unknown = provenance("prov_unknown", EXAMPLE_GIT).replace("provenance/v1", "provenance/v9");
+  assert_eq!(cause_of(EXAMPLE_GIT, &unknown), Cause::Invalid);
+  // Check 2: outside the canonical profile, though the validators accept it.
+  for number in ["0.5", "9007199254740993", "-0"] {
+    let record = provenance_with("prov_number", EXAMPLE_GIT, &format!(r#""weight":{number}"#));
+    assert_eq!(cause_of(EXAMPLE_GIT, &record), Cause::NonCanonical, "{number}");
+  }
+  // Check 3: an object ID, or the attachment, names what the store does not hold.
+  assert_eq!(cause_of(EXAMPLE_GIT, &carried_from("prov_unheld", missing)), Cause::MissingObject);
+  assert_eq!(cause_of(missing, &provenance("prov_detached", missing)), Cause::MissingObject);
+  // A record that fails two checks has the earlier one's cause.
+  let unknown_fraction = provenance_with("prov_both", EXAMPLE_GIT, r#""weight":0.5"#).replace("provenance/v1", "provenance/v9");
+  assert_eq!(cause_of(EXAMPLE_GIT, &unknown_fraction), Cause::Invalid);
+  let unheld_fraction = carried_from("prov_both", missing).replace(r#""origin""#, r#""weight":0.5,"origin""#);
+  assert_eq!(cause_of(EXAMPLE_GIT, &unheld_fraction), Cause::NonCanonical);
 }
 
 #[test]

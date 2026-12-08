@@ -304,27 +304,33 @@ test("two refusals of a record read agree only when their failure envelopes have
 });
 
 /**
- * A copy's metadata report holding one record parked by `reason` (none when
- * undefined), as the native repository reports it: unused, with a
- * `parked-fact` warning.
+ * A copy's metadata report holding one record parked by `reason` and, for
+ * reason `02`, `cause` (each left out when undefined), as the native
+ * repository reports it: unused, with a `parked-fact` warning.
  */
-function parkedReport(reason) {
+function parkedReport(reason, cause) {
   return {
     summary: { warnings: 1, acceptedPortableRecords: 0, quarantinedPortableRecords: 1 },
     scopes: { sharedPortable: { notes: { acceptedCount: 0, quarantinedCount: 1, records: [{ attachment: "a1", id: "prov_parked", valid: false, diagnostics: ["parked-fact"] }] } } },
-    diagnostics: [{ code: "parked-fact", severity: "warning", subject: "prov_parked", attachment: "a1", ...(reason === undefined ? {} : { reason }) }],
+    diagnostics: [{
+      code: "parked-fact", severity: "warning", subject: "prov_parked", attachment: "a1",
+      ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }),
+    }],
   };
 }
 
-test("only a record parked for reason 02 or 03 is put back as the original reports it", () => {
-  for (const reason of ["02", "03"]) {
-    const report = withoutParkedFacts(parkedReport(reason));
-    assert.deepEqual(report.scopes.sharedPortable.notes.records[0], { attachment: "a1", id: "prov_parked", valid: true, diagnostics: [] }, reason);
-    assert.deepEqual(report.summary, { warnings: 0, acceptedPortableRecords: 1, quarantinedPortableRecords: 0 }, reason);
-    assert.deepEqual(report.diagnostics, [], reason);
+test("only a repeated copy, or a record parked as outside the canonical profile, is put back as the original reports it", () => {
+  for (const [reason, cause] of [["03", undefined], ["02", "non-canonical"]]) {
+    const label = `${reason} ${cause}`;
+    const report = withoutParkedFacts(parkedReport(reason, cause));
+    assert.deepEqual(report.scopes.sharedPortable.notes.records[0], { attachment: "a1", id: "prov_parked", valid: true, diagnostics: [] }, label);
+    assert.deepEqual(report.summary, { warnings: 0, acceptedPortableRecords: 1, quarantinedPortableRecords: 0 }, label);
+    assert.deepEqual(report.diagnostics, [], label);
   }
-  for (const reason of ["01", "04", undefined]) {
-    assert.deepEqual(withoutParkedFacts(parkedReport(reason)), parkedReport(reason), String(reason));
+  // A missing object means the store lacks what Git holds, an import bug; a
+  // reason-02 warning with no cause, or another one, is a difference too.
+  for (const [reason, cause] of [["02", "missing-object"], ["02", "invalid"], ["02", undefined], ["01", undefined], ["04", undefined], [undefined, undefined]]) {
+    assert.deepEqual(withoutParkedFacts(parkedReport(reason, cause)), parkedReport(reason, cause), `${reason} ${cause}`);
   }
 });
 

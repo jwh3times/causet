@@ -57,9 +57,9 @@ fn native(hex: &str) -> NativeId {
   NativeId::from_hex(hex).expect("a native ID")
 }
 
-const IMPORT: &str = "f49d099ac0f5e00492724c8609ce1b5d955ee94233509392a943700322555726";
-const ADA: &str = "666ae48cd59a5af1037a0797abd6a45f590c7493de198c4839def288ba7cb0b5";
-const AGENT: &str = "49a1a11f14f91e6bb19d039e5faf972e1795af8611d4dcd7315e86fd9099f547";
+const IMPORT: &str = "be6ee8af9f2f1e7151e4648442e6f21cfd6397b57d732a724c907e6da255f801";
+const ADA: &str = "0affea22949f7bb474b2e9a42603ee95d2395d36bc3a802f4ed2cec8861aa6c4";
+const AGENT: &str = "2681e4083a83c5928d0b45642862cba40c73603ba947506393e1cc20b9dbf899";
 const EXAMPLE_COMMIT: &str = "d3c30235e65ae09ed09eb0c36e8b171e33b5b318c346beaa8adbdd49e1296565";
 const ADAS_COMMIT: &str = "36ed38eb3ac4beb9513896a23becb6a197364390e245514082875e5f041c51fa";
 
@@ -84,7 +84,7 @@ fn the_import_operation_holds_no_parent_actor_or_time_and_the_snapshot_names() {
   assert_eq!(operation.actor, None);
   assert_eq!(operation.time, None);
   assert_eq!(operation.command, vec![b"import".to_vec()]);
-  assert_eq!(operation.view.shared, vec![native("39deba682a85f74b9faafec22565ab90c4355eb7493f25d436cf990141a10409")]);
+  assert_eq!(operation.view.shared, vec![native("4bdf04e317551be65133573a27fc90d6e7f822f2f5185a6c019d12e73238583e")]);
   assert_eq!(operation.view.local, vec![native("4ffcff81a6811eedbb80b62aef35a11eed15b5c8f5109c13f4bfc01f6c947a90")]);
   let resolved = |kind, name: &[u8], target| Name { kind, name: name.to_vec(), local: false, value: NameValue::Resolved(target) };
   assert_eq!(
@@ -126,7 +126,7 @@ fn the_merged_view_holds_main_conflicted_and_round_trips() {
   assert_eq!(
     main.value,
     NameValue::Conflicted {
-      adds: vec![None, Some(Target::Object(native(ADAS_COMMIT)))],
+      adds: vec![Some(Target::Object(native(ADAS_COMMIT))), None],
       removes: vec![Some(Target::Object(native(EXAMPLE_COMMIT)))],
     }
   );
@@ -135,16 +135,16 @@ fn the_merged_view_holds_main_conflicted_and_round_trips() {
   assert_eq!(ada.id(), native(ADA));
   assert_eq!(ada.view.resolved(Kind::Branch, b"main"), Some(&Target::Object(native(ADAS_COMMIT))));
   assert_eq!(text(member(&vector, "base")), IMPORT);
-  assert!(matches!(member(&vector, "sides"), Value::Array(sides) if sides.len() == 2 && text(&sides[0]) == AGENT));
+  assert!(matches!(member(&vector, "sides"), Value::Array(sides) if sides.len() == 2 && text(&sides[0]) == ADA));
 }
 
 #[test]
 fn merging_adas_and_the_agents_operations_from_the_import_gives_the_contracts_merged_view() {
   let decode = |name: &str| Operation::decode(&unhex(&text(member(&named("operation", name), "body")))).unwrap();
   let (import, ada, agent) = (decode("imported"), decode("Ada moves main"), decode("an agent deletes main"));
-  // The sides in byte order of their IDs: the agent's, then Ada's (§3.3).
+  // The sides in byte order of their IDs: Ada's, then the agent's (§3.3).
   let mut reduced = Vec::new();
-  let view = merge::views(&import.view, &[&agent.view, &ada.view], |heads| {
+  let view = merge::views(&import.view, &[&ada.view, &agent.view], |heads| {
     reduced.push(heads.clone());
     Ok::<_, ()>(heads)
   })
@@ -256,7 +256,7 @@ fn names_that_break_the_encodings_rules_are_refused() {
 fn an_operation_with_an_actor_and_no_time_or_parents_out_of_order_is_refused() {
   let body = unhex(&text(member(&named("operation", "Ada chooses her side"), "body")));
   let operation = Operation::decode(&body).unwrap();
-  assert_eq!(operation.parents, vec![native(AGENT), native(ADA)]);
+  assert_eq!(operation.parents, vec![native(ADA), native(AGENT)]);
   let mut swapped = operation.clone();
   swapped.parents.reverse();
   assert!(Operation::decode(&swapped.encode()).is_err(), "parents out of order were accepted");

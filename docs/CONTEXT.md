@@ -82,7 +82,8 @@ _Avoid_: notes, fact store, ledger
 
 **Parked fact**:
 A fact a clone keeps for the bridge but no reader uses: a record cst cannot
-take, a second copy of one, or a parked conflict.
+take, a second copy of one, or a parked conflict. A record cst cannot take
+is parked with its cause: why cst could not take it.
 _Avoid_: quarantined fact, invalid fact
 
 **Operation log**:
