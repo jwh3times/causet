@@ -12,7 +12,7 @@ none
 
 - in the OS temp directory, fixtures an interrupted run left behind: `causet-forecast-*`,
   `causet-scale-benchmark-*`, `causet-spec-benchmark-*`, `causet-benchmark-check-*`,
-  `vcs-lab-test-*`, `vcs-lab-gate-*` (a leftover `causet-scale-benchmark-*` fails the benchmark
+  `causet-peak-*` (`test-support/peak-memory.js`), `vcs-lab-test-*`, `vcs-lab-gate-*` (a leftover `causet-scale-benchmark-*` fails the benchmark
   test's cleanup assertion next session)
 
 ## Never-remove paths

@@ -29,11 +29,11 @@ const CURRENT = "causet-";
 
 /**
  * Temporary directories the product itself creates and removes (`src/` and
- * `native/cli/src/`), which only an interrupted run leaves behind. `--all`
- * names them rather than sweeping every `causet-*` directory, which could be
- * anything.
+ * `native/cli/src/`), or the suites' support does (`test-support/`), which
+ * only an interrupted run leaves behind. `--all` names them rather than
+ * sweeping every `causet-*` directory, which could be anything.
  */
-const PRODUCT_PREFIXES = ["causet-forecast-", "causet-scale-benchmark-", "causet-spec-benchmark-"];
+const PRODUCT_PREFIXES = ["causet-forecast-", "causet-scale-benchmark-", "causet-spec-benchmark-", "causet-peak-"];
 
 /**
  * The prefixes to sweep, read out of the scripts themselves rather than listed

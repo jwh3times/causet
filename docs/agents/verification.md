@@ -47,7 +47,9 @@ against the previous build, or dispatch `gh workflow run corpora.yml --ref <bran
 
 Reading a corpora run: each real-repository job logs `<name>: import costs {...}` and
 `<name>: cst store <n> bytes, ...`. Grep the job log for `import costs` and
-`': (cst store|native history) '`. Windows reports `peakMemory: null`.
+`': (cst store|native history) '`. On Windows `peakMemory` is the whole import's peak working set,
+read from outside the process (#328), and each phase's `peakMemory` is `null`. The same JSON
+carries each import's large-file delta attempts as `deltas`.
 
 ## A port is shaped by its first caller
 
