@@ -31,7 +31,7 @@ use causet_history::op_log;
 use causet_history::operation::{Operation, View};
 use causet_history::tag::{self, Tags};
 use causet_store::StoreError;
-use causet_store::delta;
+use causet_store::delta::{self, DeltaAccount};
 use causet_store::id::{GitAlgorithm, GitId, NativeId, Type, hex, unhex};
 use causet_store::objects::{
   Entry, GitKind, Kind, Preserved, Ref, RefTarget, Snapshot, Target, Tree, followed, git_mode,
@@ -94,6 +94,17 @@ pub struct Cost {
   pub held_metadata: u64,
   /// The peak size on disk of the held objects file (`import.objects`).
   pub held_objects: u64,
+  /// What its large-file delta attempts cost (storage.md §5.1, #328).
+  pub deltas: DeltaAccount,
+}
+
+/// How an import runs, beyond its source and destination.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+  /// Also measure what each version written as a delta would have cost as
+  /// chunks (`StoreWriter::measure_written_deltas`), which changes no byte
+  /// the import stores, only its time (#328).
+  pub measure_written_deltas: bool,
 }
 
 /// A phase of an import: `source` (opening the source and checking its
@@ -224,6 +235,16 @@ struct Walk {
 /// any later failure nothing is left that import created, and an existing
 /// repository is as it was.
 pub fn import(source: &str, destination: &Path) -> GitResult<Imported> {
+  import_with(source, destination, Options::default())
+}
+
+/// `import`, run as `options` say.
+pub fn import_with(source: &str, destination: &Path, options: Options) -> GitResult<Imported> {
+  let measure = |store: &mut StoreWriter| {
+    if options.measure_written_deltas {
+      store.measure_written_deltas();
+    }
+  };
   let mut phases = Phases::start();
   let source = git::Source::open(source)?;
   let algorithm = GitAlgorithm::from_name(&source.format).ok_or_else(|| {
@@ -243,6 +264,7 @@ pub fn import(source: &str, destination: &Path) -> GitResult<Imported> {
   phases.end("source");
   if destination.join(".cst").join("format").is_file() {
     let mut store = StoreWriter::open(destination, algorithm).map_err(store_error)?;
+    measure(&mut store);
     let written = write(&source, algorithm, &mut store, refs, &mut phases)?;
     let mut imported = finish(store, written)?;
     imported.added = true;
@@ -251,6 +273,7 @@ pub fn import(source: &str, destination: &Path) -> GitResult<Imported> {
   }
   let existed = destination.exists();
   let mut store = StoreWriter::create(destination, algorithm).map_err(store_error)?;
+  measure(&mut store);
   let result = write(&source, algorithm, &mut store, refs, &mut phases).and_then(|written| finish(store, written));
   if result.is_err() {
     let _ = if existed {
@@ -291,6 +314,7 @@ fn finish(store: StoreWriter, written: Written) -> GitResult<Imported> {
   let Written { mut imported, snapshot, operation } = written;
   imported.cost.held_metadata = store.held_metadata();
   imported.cost.held_objects = store.held_objects();
+  imported.cost.deltas = store.delta_account().clone();
   match &operation {
     Some((head, parents)) => store.finish_with_head(&snapshot, head, parents),
     None => store.finish(&snapshot),

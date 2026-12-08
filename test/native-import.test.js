@@ -797,6 +797,55 @@ test("versions of a large file are stored as deltas no more than 8 deep, read ba
   }
 });
 
+test("an import's report accounts for its delta attempts, and asking for it changes no stored byte", () => {
+  const root = scratch();
+  const { git, commit } = makeRepository(root);
+  // `a.bin` comes first in import's walk, so both its versions are stored
+  // before `b.bin`'s. Its second is a small edit of its first: a delta wins.
+  // `b.bin`'s second is `a.bin`'s first with one byte changed, against an
+  // unlike base: the delta is about its size, and nearly every chunk is held
+  // already, so it loses.
+  const [shared, edited] = largeVersions(2, "accounted");
+  const unlike = Buffer.from(varied(1_100_000, "accounted unlike"));
+  const back = Buffer.from(shared);
+  back[0] ^= 1;
+  const one = commit([["a.bin", shared], ["b.bin", unlike]], "one");
+  const two = commit([["a.bin", edited], ["b.bin", back]], "two", one);
+  git(["update-ref", "refs/heads/main", two]);
+  const report = path.join(root, "cost.json");
+  const told = imports(root, "source", "native", { CAUSET_TEST_IMPORT_REPORT: report });
+  fs.renameSync(path.join(root, "native"), path.join(root, "told"));
+  const untold = imports(root, "source", "native");
+  assert.equal(told, untold, "the report changes nothing import prints");
+  sameStores(path.join(root, "told"), path.join(root, "native"), "imports with and without the report");
+
+  const { deltas } = JSON.parse(fs.readFileSync(report, "utf8"));
+  assert.deepEqual([deltas.attempts, deltas.written, deltas.lost], [2, 1, 1]);
+  // Times are reported, never checked: only their kinds are.
+  assert.equal(typeof deltas.seconds, "number");
+  assert.equal(typeof deltas.lostSeconds, "number");
+  assert.ok(deltas.lostBytes > 1_000_000, `${deltas.lostBytes} bytes lost`);
+  assert.equal(deltas.byNewShare.length, 10);
+  // Both versions' new chunks are a few of over a hundred: the first tenth.
+  const [first, ...rest] = deltas.byNewShare;
+  assert.deepEqual([first.attempts, first.lost], [2, 1]);
+  for (const share of rest) assert.deepEqual([share.attempts, share.writtenBytes, share.chunkBytes], [0, 0, 0]);
+  // Asked for a report, import measures the written delta's chunks too.
+  assert.ok(first.writtenBytes > 0 && first.writtenBytes < 1_000, `${first.writtenBytes} bytes written`);
+  assert.ok(first.chunkBytes > 100 * 33, `${first.chunkBytes} bytes as chunks`);
+  assert.deepEqual([deltas.writtenBytes, deltas.chunkBytes, deltas.lostBytes], [first.writtenBytes, first.chunkBytes, first.lostBytes]);
+
+  // An import into the repository measures its written deltas too.
+  const [, , later] = largeVersions(3, "accounted");
+  const three = commit([["a.bin", later], ["b.bin", back]], "three", two);
+  git(["update-ref", "refs/heads/main", three]);
+  fs.rmSync(report);
+  imports(root, "source", "told", { CAUSET_TEST_IMPORT_REPORT: report });
+  const added = JSON.parse(fs.readFileSync(report, "utf8")).deltas;
+  assert.deepEqual([added.attempts, added.written], [1, 1]);
+  assert.ok(added.chunkBytes > 100 * 33, `${added.chunkBytes} bytes as chunks`);
+});
+
 test("a large version whose base is stored after it, or whose chunks are held already, is stored as chunks", () => {
   const root = scratch();
   const { git, commit } = makeRepository(root);

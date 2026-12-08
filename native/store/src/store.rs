@@ -6,7 +6,7 @@ use crate::StoreError;
 use crate::alias::{AliasFile, Aliases};
 use crate::chunker;
 use crate::container::{self, Container, ContainerWriter, Form, Index, PRESENT, Record};
-use crate::delta::{self, DEPTH_LIMIT, Delta};
+use crate::delta::{self, Attempt, DEPTH_LIMIT, Delta, DeltaAccount, Outcome};
 use crate::id::{GitAlgorithm, NativeId, Short, Type, hex, unhex};
 use crate::objects::{
   CHOICES, ChunkList, GitKind, Preserved, RefTarget, ShortTarget, ShortTree, Snapshot, Target, Tree,
@@ -52,6 +52,10 @@ pub struct StoreWriter {
   present: BTreeSet<NativeId>,
   /// The depth of each delta this writer stored (storage.md §5.2).
   depths: HashMap<NativeId, usize>,
+  /// What its delta attempts cost (#328), and whether to measure what each
+  /// version written as a delta would have cost as chunks.
+  deltas: DeltaAccount,
+  measure_deltas: bool,
   /// This import's alias rows, whole.
   aliases: Vec<(Vec<u8>, NativeId)>,
   /// The rows of the store an import adds to, as its alias file holds them.
@@ -307,6 +311,8 @@ impl StoreWriter {
       algorithm,
       present: BTreeSet::new(),
       depths: HashMap::new(),
+      deltas: DeltaAccount::default(),
+      measure_deltas: false,
       aliases: Vec::new(),
       existing_rows: Vec::new(),
       existing: None,
@@ -345,6 +351,8 @@ impl StoreWriter {
       algorithm,
       present: BTreeSet::new(),
       depths: HashMap::new(),
+      deltas: DeltaAccount::default(),
+      measure_deltas: false,
       aliases: Vec::new(),
       existing_rows: Vec::new(),
       existing: None,
@@ -398,6 +406,22 @@ impl StoreWriter {
   /// peak size on disk.
   pub fn held_metadata(&self) -> u64 {
     self.held.written
+  }
+
+  /// What this writer's delta attempts have cost so far (#328).
+  pub fn delta_account(&self) -> &DeltaAccount {
+    &self.deltas
+  }
+
+  /// From now on, also measures what each version written as a delta would
+  /// have cost as chunks (`Attempts::chunk_bytes`): one more zstd frame of
+  /// its new chunks when §5.1 did not compress one. It changes no byte the
+  /// writer stores, only the time it takes. Asked for before the first
+  /// version, it measures every one; an account that holds a delta written
+  /// before it keeps its `chunk_bytes` at `None`.
+  pub fn measure_written_deltas(&mut self) {
+    self.measure_deltas = true;
+    self.deltas.measure();
   }
 
   /// Holds a Git object's bytes until the import has stored it, in
@@ -491,9 +515,10 @@ impl StoreWriter {
   /// 1 MiB, it and its base pass 2 GiB together, its base is itself or not
   /// held present, the base is 8 deep already, or the delta is not strictly
   /// smaller than the chunk list's record plus one zstd frame of the chunks
-  /// the store does not hold yet.
+  /// the store does not hold yet. Each delta compressed is counted in the
+  /// writer's account, written or lost (#328).
   fn delta(
-    &self,
+    &mut self,
     id: &NativeId,
     bytes: &[u8],
     base: &Base,
@@ -518,32 +543,45 @@ impl StoreWriter {
     if depth >= DEPTH_LIMIT {
       return Ok(None);
     }
+    let started = std::time::Instant::now();
     let record = Delta {
       base: base.id,
       size: bytes.len() as u64,
       data: delta::compress(base.bytes, bytes)?,
     }
     .encode();
+    // The chunks the store does not hold yet, each once, in order.
+    let mut seen = HashSet::new();
+    let new: Vec<&[u8]> = chunks
+      .iter()
+      .zip(&list.chunks)
+      .filter(|(_, (chunk_id, _))| !self.present.contains(chunk_id) && seen.insert(*chunk_id))
+      .map(|(chunk, _)| *chunk)
+      .collect();
+    let new_size = new.iter().map(|chunk| chunk.len()).sum();
+    let frame = || -> Result<usize, StoreError> {
+      Ok(if new.is_empty() { 0 } else { container::compress(&new.concat())?.len() })
+    };
     // The chunks cost their list at least, so a delta smaller than the list
     // is smaller than the chunks without their frame being measured.
-    if record.len() >= list_length {
-      let mut seen = HashSet::new();
-      let mut new = Vec::new();
-      for (chunk, (chunk_id, _)) in chunks.iter().zip(&list.chunks) {
-        if !self.present.contains(chunk_id) && seen.insert(*chunk_id) {
-          new.extend_from_slice(chunk);
-        }
-      }
-      let frame = if new.is_empty() {
-        0
+    // The time is taken before any frame §5.1 does not need, which only
+    // measuring compresses.
+    let (took, outcome) = if record.len() < list_length {
+      let took = started.elapsed();
+      let chunks = if self.measure_deltas { Some(list_length + frame()?) } else { None };
+      (took, Outcome::Written { chunks })
+    } else {
+      let chunks = list_length + frame()?;
+      let took = started.elapsed();
+      if record.len() < chunks {
+        (took, Outcome::Written { chunks: self.measure_deltas.then_some(chunks) })
       } else {
-        container::compress(&new)?.len()
-      };
-      if record.len() >= list_length + frame {
-        return Ok(None);
+        (took, Outcome::Lost)
       }
-    }
-    Ok(Some((record, depth + 1)))
+    };
+    let written = matches!(outcome, Outcome::Written { .. });
+    self.deltas.count(&Attempt { size: bytes.len(), new: new_size, record: record.len(), took, outcome });
+    Ok(written.then_some((record, depth + 1)))
   }
 
   /// The depth of content the store holds present (§5.2): a delta's this

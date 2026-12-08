@@ -48,6 +48,9 @@ on:
       - "test-support/native-kind.js"
       - "test-support/real-repositories.js"
       - "test-support/real-repository-check.js"
+      # How the check reads an import's peak memory on Windows (#328).
+      - "test-support/peak-memory.js"
+      - "test-support/peak-memory.ps1"
       - "test-support/storage-gate.js"
       - "test/real-repositories.test.js"
       - "test/storage-gate.test.js"
