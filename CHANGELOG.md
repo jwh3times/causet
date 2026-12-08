@@ -9,6 +9,12 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.11] - 2026-12-08
+
+### Changed
+
+- docs: compare a rebuilt take-skills PR with the head the owner saw (#546)
+
 ## [0.36.10] - 2026-12-08
 
 ### Changed
