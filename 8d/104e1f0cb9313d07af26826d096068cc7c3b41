@@ -1,0 +1,27 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxeoam0q8c2da87715c5",
+      "mode": "compact",
+      "sourceRef": "feat/536-parked-fact-cause",
+      "sourceHead": "5cd69c988fc70e9446a8fb77d3dfc1f3a6c75b7b",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "81a8f3efb3fbd5cf489150bc9f2813f7008f4c40",
+      "landingCommit": "8d104e1f0cb9313d07af26826d096068cc7c3b41",
+      "base": "81a8f3efb3fbd5cf489150bc9f2813f7008f4c40",
+      "absorbedCommits": [
+        "3d7f4a1b3a4a0a38c61f339f23d617b2736198dd",
+        "5cd69c988fc70e9446a8fb77d3dfc1f3a6c75b7b"
+      ],
+      "absorbedChanges": [
+        "ch_0mxefdp7rf1816790f03a",
+        "ch_0mxefnjq34d1e3f10796f"
+      ],
+      "resultTree": "8655666982756c855397f7e41aecf8d907f33c6f",
+      "createdAt": "2026-12-08T12:25:59.606Z"
+    }
+  ]
+}
