@@ -2,7 +2,7 @@
 //! entry of `docs/native-history/facts-vectors.json` decodes, encodes back to
 //! its bytes, and has its ID (facts.md §3, §4, §7).
 
-use causet_history::fact::{Fact, Reason};
+use causet_history::fact::{Cause, Fact, Reason};
 use causet_history::fact_log::{Entry, Scope};
 use causet_model::json::{self, Value};
 use causet_store::id::NativeId;
@@ -89,7 +89,7 @@ fn a_parked_fact_holds_its_reason_place_id_and_bytes() {
   let Fact::Parked { reason, place, id, bytes } = Fact::decode(&unhex(&text(member(vector, "body")))).unwrap() else {
     panic!("a parked fact");
   };
-  assert_eq!(reason, Reason::Untaken);
+  assert_eq!(reason, Reason::Untaken(Cause::Invalid), "a record of an unknown version");
   assert_eq!(place, b"2425d53ec1283e808c60bcaea110ba01aca5a887");
   assert_eq!(id.as_deref(), Some(&b"prov_0e79j3dxc9d8e7f6a5b4c"[..]));
   assert!(bytes.starts_with(b"{\n      \"schema\": \"causet.provenance/v9\","));
@@ -119,7 +119,7 @@ fn the_second_notes_commits_entry_retires_the_record_its_reviewed_copy_replaces(
   let entry = Entry::decode(&unhex(&text(member(&vector, "body")))).unwrap();
   let hex = |text: &str| NativeId::from_hex(text).unwrap();
   assert_eq!(entry.scope, Scope::Shared);
-  assert_eq!(entry.parents, vec![hex("48485d721abf632766e5c4085e6fd4282f2cc9aebee4f3acceb2c7bf1f08fa5e")]);
+  assert_eq!(entry.parents, vec![hex("6aaf5d41520d346c8446321544baa882b3e154766fa6b4cb417a6394778cdddc")]);
   assert_eq!(entry.adds, vec![hex("ca02fe39fb7ee0c598c1fa9ce10caf584de19a00ea71568dd2f9f5f3d7da8ed5")]);
   assert_eq!(entry.retires, vec![hex("bce55fc72f7ff26d687608081068f4b9a8ca558b0fef1dcec89a7d2cf70937e2")]);
   let actor = entry.actor.expect("an actor");
@@ -128,6 +128,29 @@ fn the_second_notes_commits_entry_retires_the_record_its_reviewed_copy_replaces(
   assert_eq!(actor.on_behalf_of, None);
   let time = entry.time.expect("a time");
   assert_eq!((time.seconds, time.offset), (1112912200, -420));
+}
+
+#[test]
+fn a_parked_fact_of_reason_02_holds_its_cause_in_the_byte_after_its_reason() {
+  for (cause, byte) in [(Cause::Invalid, 0x01), (Cause::NonCanonical, 0x02), (Cause::MissingObject, 0x03)] {
+    let fact = Fact::Parked { reason: Reason::Untaken(cause), place: b"ab".to_vec(), id: None, bytes: b"{}".to_vec() };
+    let body = fact.encode();
+    assert_eq!(body, [&[0x01, 0x02, byte, 0x02][..], b"ab", &[0x00], b"{}"].concat(), "{cause:?}");
+    assert_eq!(Fact::decode(&body), Ok(fact), "{cause:?}");
+  }
+  // Every other reason carries no cause byte.
+  let repeated = Fact::Parked { reason: Reason::Repeated, place: b"ab".to_vec(), id: None, bytes: b"{}".to_vec() };
+  assert_eq!(repeated.encode(), [&[0x01, 0x03, 0x02][..], b"ab", &[0x00], b"{}"].concat());
+}
+
+#[test]
+fn a_parked_fact_of_reason_02_with_no_cause_or_an_unknown_one_is_refused() {
+  // The cause byte missing, then 00 and 04, which are no cause.
+  assert!(Fact::decode(&[0x01, 0x02]).is_err());
+  for cause in [0x00, 0x04, 0xff] {
+    let refused = Fact::decode(&[0x01, 0x02, cause, 0x00, 0x00]);
+    assert!(refused.as_ref().is_err_and(|why| why.contains("cause")), "{cause:02x}: {refused:?}");
+  }
 }
 
 #[test]
@@ -196,8 +219,8 @@ mod current {
       .map(|vector| (id(vector), Entry::decode(&unhex(&text(member(vector, "body")))).unwrap()))
       .collect();
     let hex = |text: &str| NativeId::from_hex(text).unwrap();
-    let second = hex("39deba682a85f74b9faafec22565ab90c4355eb7493f25d436cf990141a10409");
-    let first = hex("48485d721abf632766e5c4085e6fd4282f2cc9aebee4f3acceb2c7bf1f08fa5e");
+    let second = hex("4bdf04e317551be65133573a27fc90d6e7f822f2f5185a6c019d12e73238583e");
+    let first = hex("6aaf5d41520d346c8446321544baa882b3e154766fa6b4cb417a6394778cdddc");
     let current = |head: NativeId| State::at(&[head], |id| Ok::<_, String>(entries[id].clone())).unwrap().current();
     let record = hex("bce55fc72f7ff26d687608081068f4b9a8ca558b0fef1dcec89a7d2cf70937e2");
     let reviewed = hex("ca02fe39fb7ee0c598c1fa9ce10caf584de19a00ea71568dd2f9f5f3d7da8ed5");

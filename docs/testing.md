@@ -267,9 +267,14 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
       `causet.dispositions/v1`, and no migration warning (§5.6);
     - a record the validators accept but import parks for reason `02` or
       `03` is reported unused, with a `parked-fact` warning whose `reason`
-      names it, where the original uses it (§5.6). Only such a record is
-      put back as the original reports it: a `parked-fact` warning of any
-      other reason, or of none, is a difference;
+      names it, and for `02` whose `cause` names why, where the original
+      uses it (§5.6). Only a repeated copy (`03`), or a record parked as
+      outside the canonical profile (`02` with cause `non-canonical`, which
+      the generator makes on purpose), is put back as the original reports
+      it: a `parked-fact` warning of any other reason or cause, or of none,
+      is a difference. A `missing-object` one means the store lacks an
+      object Git holds, an import bug: it is filed and listed in
+      `KNOWN_DIFFERENCES` against its issue, never added to the put-back;
     - a disputed copy whose ref names empty content is a missing parked blob
       on the copy, where the original finds a malformed record (§5.6);
     - `receipts` and `provenance` list, in any order, the original's records
@@ -353,9 +358,9 @@ fails or prints no JSON, one whose names an undo leaves otherwise, one whose
 records read otherwise after a restore than before the probe, two refusals
 of a record read with different codes or no envelope, and a refusal import
 makes that it does not list, each fail the test that left the repository; a
-parked record is put back only for reason `02` or `03`; and a repository
-with records, under the current names or the legacy ones, is left as its
-test left it.
+parked record is put back only for reason `03`, or `02` with cause
+`non-canonical`; and a repository with records, under the current names or
+the legacy ones, is left as its test left it.
 
 **The reftable mode** (#277) runs every suite with the repositories Git
 creates kept in reftable storage, which Git 3.0 is planned to make the

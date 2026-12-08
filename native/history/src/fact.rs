@@ -16,25 +16,82 @@ const DISPOSITION_SCHEMA: &str = "causet.disposition/v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reason {
   /// A note import cannot read.
-  Unreadable = 1,
-  /// A record import cannot take.
-  Untaken = 2,
+  Unreadable,
+  /// A record import cannot take, and why it could not.
+  Untaken(Cause),
   /// A record that gives a fact an earlier record of the same notes tree
   /// gave.
-  Repeated = 3,
+  Repeated,
   /// A disputed copy, under `refs/causet/quarantine/`.
-  Disputed = 4,
+  Disputed,
+}
+
+/// Why import could not take a record (§3.3): the first of its checks the
+/// record fails, in this order. The one list of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cause {
+  /// The validators refuse it: not a note-record family, a version this
+  /// build does not know, or invalid by its schema.
+  Invalid = 1,
+  /// Outside the canonical profile: a fraction, a number beyond 2^53 − 1,
+  /// or negative zero.
+  NonCanonical = 2,
+  /// Its attachment, or an object one of its object IDs names, is one the
+  /// store does not hold.
+  MissingObject = 3,
+}
+
+impl Cause {
+  /// Its name, as a report gives it.
+  pub fn name(self) -> &'static str {
+    match self {
+      Cause::Invalid => "invalid",
+      Cause::NonCanonical => "non-canonical",
+      Cause::MissingObject => "missing-object",
+    }
+  }
+
+  fn of(code: u8) -> Result<Cause, String> {
+    Ok(match code {
+      0x01 => Cause::Invalid,
+      0x02 => Cause::NonCanonical,
+      0x03 => Cause::MissingObject,
+      code => return Err(format!("a parked fact of reason 02 has the cause {code:02x}, which is not one")),
+    })
+  }
 }
 
 impl Reason {
-  fn of(code: u8) -> Result<Reason, String> {
-    Ok(match code {
+  /// The byte that encodes it (§3.1).
+  pub fn code(self) -> u8 {
+    match self {
+      Reason::Unreadable => 0x01,
+      Reason::Untaken(_) => 0x02,
+      Reason::Repeated => 0x03,
+      Reason::Disputed => 0x04,
+    }
+  }
+
+  /// The reason a body gives, read from its reason byte and, for reason
+  /// `02`, the cause byte after it.
+  fn read(reader: &mut Reader) -> Result<Reason, String> {
+    Ok(match reader.u8()? {
       0x01 => Reason::Unreadable,
-      0x02 => Reason::Untaken,
+      0x02 => {
+        let code = reader.u8().map_err(|_| "a parked fact of reason 02 has no cause".to_string())?;
+        Reason::Untaken(Cause::of(code)?)
+      }
       0x03 => Reason::Repeated,
       0x04 => Reason::Disputed,
       code => return Err(format!("a parked fact has the reason {code:02x}, which is not one")),
     })
+  }
+
+  fn put(self, out: &mut Vec<u8>) {
+    out.push(self.code());
+    if let Reason::Untaken(cause) = self {
+      out.push(cause as u8);
+    }
   }
 }
 
@@ -108,7 +165,7 @@ impl Fact {
       }
       Fact::Parked { reason, place, id, bytes } => {
         out.push(0x01);
-        out.push(*reason as u8);
+        reason.put(&mut out);
         put_bytes(&mut out, place);
         match id {
           Some(id) => {
@@ -142,7 +199,7 @@ impl Fact {
         Ok(Fact::Record { schema, actor, subject, names, record: reader.rest().to_vec() })
       }
       0x01 => {
-        let reason = Reason::of(reader.u8()?)?;
+        let reason = Reason::read(&mut reader)?;
         let place = reader.bytes()?.to_vec();
         let id = if present(&mut reader)? { Some(reader.bytes()?.to_vec()) } else { None };
         Ok(Fact::Parked { reason, place, id, bytes: reader.rest().to_vec() })

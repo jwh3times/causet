@@ -154,10 +154,19 @@ export const KNOWN_DIFFERENCES = [
       "$.scopes.sharedPortable.resolutions.acceptedRefCount is 1 on the original and 0 on the copy",
       "$.summary.valid is true on the original and false on the copy",
       "$.summary.errors is 0 on the original and 1 on the copy",
-      "$.diagnostics has 0 entries on the original and 1 on the copy: [] against [{\"code\":\"missing-resolution-record\"",
+      "$.diagnostics has 0 entries on the original and 2 on the copy: [] against [{\"code\":\"missing-resolution-record\"",
+      // The resolution record is parked as missing-object, which the
+      // comparison no longer puts back (#536).
+      "$.scopes.sharedPortable.notes.acceptedCount is 1 on the original and 0 on the copy",
+      "$.scopes.sharedPortable.notes.quarantinedCount is 0 on the original and 1 on the copy",
+      "$.scopes.sharedPortable.notes.records[0].valid is true on the original and false on the copy",
+      "$.scopes.sharedPortable.notes.records[0].diagnostics has 0 entries on the original and 1 on the copy: [] against [\"parked-fact\"]",
+      "$.summary.warnings is 0 on the original and 1 on the copy",
+      "$.summary.acceptedPortableRecords is 1 on the original and 0 on the copy",
+      "$.summary.quarantinedPortableRecords is 0 on the original and 1 on the copy",
     ],
     issue: 532,
-    reason: "the test deletes the retention ref, so the resolution's objects are loose objects no ref reaches",
+    reason: "the test deletes the retention ref, so the resolution's objects are loose objects no ref reaches, and import parks its record as missing-object",
   },
   {
     file: "rust-engine.test.js",
@@ -560,8 +569,15 @@ const REVISIONS = 64;
 /** The ref families whose records the Git-backed cst reads, current and legacy. */
 const RECORD_REFS = ["refs/notes/causet", "refs/causet/", "refs/notes/vcs-lab", "refs/vcs-lab/"];
 
-/** The reasons a parked fact the validators accept is reported unused for (facts.md §5.6). */
-const PARKED_REASONS = ["02", "03"];
+/**
+ * The parked facts the validators accept that the copy may report unused
+ * where the original uses them (facts.md §3.3, §5.6): a repeated copy, and a
+ * record import cannot take because it is outside the canonical profile,
+ * such as one holding a fraction, which the generator makes on purpose. A
+ * reason-02 record of any other cause, or of none, is a difference: a
+ * missing object means the store lacks what Git holds, an import bug.
+ */
+const PUT_BACK = [{ reason: "03" }, { reason: "02", cause: "non-canonical" }];
 
 /** The copy's record reads the probe's restore must leave as they were. */
 const PROBE_RECORD_READS = [
@@ -870,14 +886,14 @@ function outputOf(output) {
  * The copy's metadata report as the original makes it: facts.md §5.6 reports
  * a parked fact of reason `02` or `03` the validators accept, such as a
  * record holding a fraction, unused, with a `parked-fact` warning naming its
- * reason, where the original uses it. Each such record is put back as the
- * original reports it, valid and counted as accepted, and its warning
- * removed; every other difference stays, a `parked-fact` warning of any
- * other reason, or of none, included.
+ * reason and, for `02`, its cause, where the original uses it. Each record
+ * `PUT_BACK` names is put back as the original reports it, valid and counted
+ * as accepted, and its warning removed; every other difference stays, a
+ * `parked-fact` warning of any other reason or cause, or of none, included.
  */
 export function withoutParkedFacts(report) {
   const parked = (report?.diagnostics ?? []).filter((diagnostic) => diagnostic.code === "parked-fact"
-    && PARKED_REASONS.includes(diagnostic.reason));
+    && PUT_BACK.some((each) => each.reason === diagnostic.reason && each.cause === diagnostic.cause));
   if (parked.length === 0) return report;
   const notes = report.scopes?.sharedPortable?.notes;
   const adjust = (holder, name, by) => {

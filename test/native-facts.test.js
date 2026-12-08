@@ -289,6 +289,19 @@ test("fsck finds a fact that names what the store does not hold, and an entry th
   assert.match(found.stderr, /the fact-log entry [0-9a-f]{64}: it retires (cd){32}, which is not current at its parents/);
 });
 
+test("fsck finds a parked fact of reason 02 that holds no cause, or one that is no cause", () => {
+  const history = makeHistory();
+  // State 01, reason 02, then the cause: none at all, and 09. The second
+  // goes on to an empty place and no ID.
+  const causeless = Buffer.from([0x01, 0x02]);
+  const unknown = Buffer.from([0x01, 0x02, 0x09, 0x00, 0x00]);
+  addContainer(history.native, [{ type: TYPES.fact, body: causeless }, { type: TYPES.fact, body: unknown }]);
+  const found = cst(history.native, ["fsck"]);
+  assert.equal(found.status, 1);
+  assert.match(found.stderr, /the fact [0-9a-f]{64}: a parked fact of reason 02 has no cause/);
+  assert.match(found.stderr, /the fact [0-9a-f]{64}: a parked fact of reason 02 has the cause 09, which is not one/);
+});
+
 test("a record import cannot take is a parked fact, held and handed to no reader", () => {
   const history = makeHistory();
   const heldFacts = heldOfType(history.native, TYPES.fact).size;
@@ -608,8 +621,9 @@ test("a record the validators accept but import parks, such as one holding a fra
   assert.equal(parked.length, 1);
   assert.equal(parked[0].severity, "warning");
   assert.equal(parked[0].subject, "prov_fraction0001");
-  assert.match(parked[0].message, /reason 02/);
+  assert.match(parked[0].message, /reason 02, a record import cannot take: outside the canonical profile\)/);
   assert.equal(parked[0].reason, "02", "the reason is a property too");
+  assert.equal(parked[0].cause, "non-canonical", "and why import could not take it");
   // A warning: validate passes, and --strict refuses it.
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate"]).status, 0);
   assert.equal(cstWithoutGit(history.native, ["metadata", "validate", "--strict"]).status, 1);

@@ -468,7 +468,7 @@ The operation import writes into a new store (240 bytes):
 01                                                                  command: 1
 06696d706f7274                                                      "import"
 01                                                                  shared heads: 1
-0139deba682a85f74b9faafec22565ab90c4355eb7493f25d436cf990141a10409    the second notes commit's entry
+014bdf04e317551be65133573a27fc90d6e7f822f2f5185a6c019d12e73238583e    the second notes commit's entry
 01                                                                  local heads: 1
 014ffcff81a6811eedbb80b62aef35a11eed15b5c8f5109c13f4bfc01f6c947a90    the local entry
 04                                                                  names: 4
@@ -486,17 +486,17 @@ The operation import writes into a new store (240 bytes):
 01 01d3c30235e65ae09ed09eb0c36e8b171e33b5b318c346beaa8adbdd49e1296565  the example's native commit
 ```
 
-Its ID is `f49d099ac0f5e00492724c8609ce1b5d955ee94233509392a943700322555726`.
+Its ID is `be6ee8af9f2f1e7151e4648442e6f21cfd6397b57d732a724c907e6da255f801`.
 
-Two operations follow it at once. Ada's, `666ae48c…b0b5`, moves `main` to
-her commit. The agent's, `49a1a11f…f547`, deletes `main`. Their base is the
+Two operations follow it at once. Ada's, `0affea22…a6c4`, moves `main` to
+her commit. The agent's, `2681e408…f899`, deletes `main`. Their base is the
 import's operation, and their merge holds `main` conflicted:
 
 ```
 01 046d61696e 00                                                    branch "main", not local
 02                                                                  adds: 2
-00                                                                  absent: the agent's side, first by ID
-01 0136ed38eb3ac4beb9513896a23becb6a197364390e245514082875e5f041c51fa  Ada's commit: her side
+01 0136ed38eb3ac4beb9513896a23becb6a197364390e245514082875e5f041c51fa  Ada's commit: her side, first by ID
+00                                                                  absent: the agent's side
 01 01d3c30235e65ae09ed09eb0c36e8b171e33b5b318c346beaa8adbdd49e1296565  removes: the example commit, the base
 ```
 

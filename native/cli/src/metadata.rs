@@ -16,7 +16,7 @@ use causet_engine::locations::{
 use causet_engine::session::with_object_session;
 use causet_engine::types::{ObjectRecord, RefEntry, RepoContext};
 use causet_engine::{engine, text};
-use causet_history::fact::Reason;
+use causet_history::fact::{Cause, Reason};
 use causet_model::canonical::record_digest;
 use causet_model::js::{
   default_sort, get, locale_compare, nullish, strict_equals, text as js_text, truthy,
@@ -452,16 +452,30 @@ pub(crate) trait Inventory {
 fn parked_because(reason: Reason) -> &'static str {
   match reason {
     Reason::Unreadable => "reason 01, a note import cannot read",
-    Reason::Untaken => "reason 02, a record import cannot take",
+    Reason::Untaken(Cause::Invalid) => {
+      "reason 02, a record import cannot take: refused by the validators"
+    }
+    Reason::Untaken(Cause::NonCanonical) => {
+      "reason 02, a record import cannot take: outside the canonical profile"
+    }
+    Reason::Untaken(Cause::MissingObject) => {
+      "reason 02, a record import cannot take: naming an object the store does not hold"
+    }
     Reason::Repeated => "reason 03, a repeated copy",
     Reason::Disputed => "reason 04, a disputed copy",
   }
 }
 
-/// A parked fact's reason as a report's `reason` property gives it: the
-/// byte that encodes it (facts.md §3.1, §3.3) as two hex digits.
-fn reason_code(reason: Reason) -> String {
-  format!("{:02x}", reason as u8)
+/// A `parked-fact` warning's properties beside its attachment (facts.md
+/// §5.6): the reason as the byte that encodes it (§3.1, §3.3) in two hex
+/// digits, and for reason `02` its cause by name. No other reason has a
+/// cause, so it has no `cause` property.
+fn parked_properties(reason: Reason) -> Vec<(&'static str, Value)> {
+  let mut properties = vec![("reason", string(&format!("{:02x}", reason.code())))];
+  if let Reason::Untaken(cause) = reason {
+    properties.push(("cause", string(cause.name())));
+  }
+  properties
 }
 
 /// A Git-backed repository's reads.
@@ -865,7 +879,7 @@ fn validate_portable_notes(
         "shared-portable",
         member("id").cloned().unwrap_or_else(|| string(&entry.attachment)),
         format!("Import could not take this record as a fact ({}), so it is parked and no reader uses it.", parked_because(*parked)),
-        vec![("attachment", string(&entry.attachment)), ("reason", string(&reason_code(*parked)))],
+        [vec![("attachment", string(&entry.attachment))], parked_properties(*parked)].concat(),
       );
       codes.push("parked-fact".into());
       valid = false;
