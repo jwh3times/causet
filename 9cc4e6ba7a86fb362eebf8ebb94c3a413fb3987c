@@ -1,0 +1,29 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxferuey9f877cda0ce9",
+      "mode": "compact",
+      "sourceRef": "feat/328-delta-import-cost",
+      "sourceHead": "2fd698d9b36d9e06be9422f77238306ce9ac4747",
+      "sourceSubject": "test: run every peak-memory case on every platform, since CI counts self-skips",
+      "targetBefore": "fa31876039b6ec76ecc8e8c71890050528fb3a8a",
+      "landingCommit": "9cc4e6ba7a86fb362eebf8ebb94c3a413fb3987c",
+      "base": "fa31876039b6ec76ecc8e8c71890050528fb3a8a",
+      "absorbedCommits": [
+        "7103a85e628718ff225931afcd9af999fd6dfd37",
+        "ca29ec0117dec93524fe8271c752d60b60a69f95",
+        "2fd698d9b36d9e06be9422f77238306ce9ac4747"
+      ],
+      "absorbedChanges": [
+        "ch_0mxfa4dx84f477959bfc7",
+        "ch_0mxfam5bn132dd43913e9",
+        "ch_0mxfav3aj8dd2345b8f95"
+      ],
+      "resultTree": "26ca0ada051526325bb317305f2fdbd953d87401",
+      "createdAt": "2026-12-09T00:47:13.652Z"
+    }
+  ]
+}
