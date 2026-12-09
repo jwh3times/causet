@@ -5,6 +5,7 @@
 use crate::StoreError;
 use crate::encoding::{Reader, put_varint};
 use crate::id::NativeId;
+use std::time::Duration;
 
 /// The smallest content a writer stores as a delta (§5.1).
 pub const SMALLEST: usize = 1 << 20;
@@ -17,6 +18,105 @@ pub const DEPTH_LIMIT: usize = 8;
 /// about 2^chainLog bytes back, so a delta past about 30 MB loses its base.
 const LEVEL: i32 = 15;
 const LARGEST_WINDOW_LOG: u32 = 31;
+
+/// What a writer's delta attempts cost (#328), counted and never checked. An
+/// attempt is a version §5.1 compresses against its base: one of at least
+/// 1 MiB, with a base the store holds present under the depth limit, both
+/// within 2 GiB. It is written when the delta is smaller than the chunks,
+/// and otherwise lost. Counting changes nothing a writer stores.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeltaAccount {
+  /// Every attempt.
+  pub all: Attempts,
+  /// The attempts by the share of the version's bytes in chunks the store
+  /// does not hold yet, in tenths: entry `n` holds the shares from `n`
+  /// tenths to just under `n + 1`, and the last holds 1 as well.
+  pub by_new_share: [Attempts; 10],
+}
+
+/// What some delta attempts cost (`DeltaAccount`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attempts {
+  /// How many there were, how many were written and how many lost.
+  pub attempts: u64,
+  pub written: u64,
+  pub lost: u64,
+  /// The time they took, each the delta's compression and, when §5.1
+  /// measures it, the frame of the version's new chunks; and the time the
+  /// ones that lost took.
+  pub took: Duration,
+  pub lost_took: Duration,
+  /// The bytes of the delta records written, and of those that lost, which
+  /// the writer then did not store.
+  pub written_bytes: u64,
+  pub lost_bytes: u64,
+  /// What the versions written as deltas would have cost as chunks: their
+  /// chunk lists' records and one zstd frame of each one's new chunks, as
+  /// §5.1 measures them. `None` unless the writer measured every one
+  /// (`StoreWriter::measure_written_deltas`), since a delta smaller than its
+  /// list is written without its chunks' frame being compressed.
+  pub chunk_bytes: Option<u64>,
+}
+
+/// One attempt, as `DeltaAccount::count` counts it.
+pub(crate) struct Attempt {
+  /// The version's size, and its bytes in chunks the store does not hold.
+  pub size: usize,
+  pub new: usize,
+  /// The delta record's length.
+  pub record: usize,
+  pub took: Duration,
+  pub outcome: Outcome,
+}
+
+pub(crate) enum Outcome {
+  /// Written as a delta, with what the version would have cost as chunks
+  /// when the writer measures it.
+  Written { chunks: Option<usize> },
+  Lost,
+}
+
+impl Attempts {
+  fn add(&mut self, attempt: &Attempt) {
+    self.attempts += 1;
+    self.took += attempt.took;
+    match attempt.outcome {
+      Outcome::Written { chunks } => {
+        self.written += 1;
+        self.written_bytes += attempt.record as u64;
+        self.chunk_bytes = self.chunk_bytes.zip(chunks).map(|(sum, chunks)| sum + chunks as u64);
+      }
+      Outcome::Lost => {
+        self.lost += 1;
+        self.lost_took += attempt.took;
+        self.lost_bytes += attempt.record as u64;
+      }
+    }
+  }
+
+  /// Measures what its later written deltas would cost as chunks, unless
+  /// one was written unmeasured already.
+  pub(crate) fn measure(&mut self) {
+    if self.written == 0 {
+      self.chunk_bytes.get_or_insert(0);
+    }
+  }
+}
+
+impl DeltaAccount {
+  pub(crate) fn count(&mut self, attempt: &Attempt) {
+    let tenth = (attempt.new.saturating_mul(10) / attempt.size.max(1)).min(9);
+    self.all.add(attempt);
+    self.by_new_share[tenth].add(attempt);
+  }
+
+  pub(crate) fn measure(&mut self) {
+    self.all.measure();
+    for attempts in &mut self.by_new_share {
+      attempts.measure();
+    }
+  }
+}
 
 /// A delta record: the content it is against, the length of the content it
 /// produces, and one zstd frame.

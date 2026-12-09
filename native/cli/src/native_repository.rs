@@ -261,8 +261,10 @@ fn import(args: &[String]) -> GitResult<()> {
     return Err(ambiguous(root));
   }
   let started = std::time::Instant::now();
-  let imported = causet_import::import(source, root)?;
-  if let Some(file) = causet_engine::environment::test_hook("CAUSET_TEST_IMPORT_REPORT") {
+  let report = causet_engine::environment::test_hook("CAUSET_TEST_IMPORT_REPORT");
+  let options = causet_import::Options { measure_written_deltas: report.is_some() };
+  let imported = causet_import::import_with(source, root, options)?;
+  if let Some(file) = report {
     write_cost(&file, started.elapsed(), &imported.cost)?;
   }
   let mut out = std::io::stdout().lock();
@@ -309,8 +311,12 @@ fn import(args: &[String]) -> GitResult<()> {
 /// What an import cost, as JSON in `file`, for the corpora's reports (#347):
 /// its seconds in all; each phase's seconds and the process's peak memory as
 /// it ended; the process's peak memory; and the held metadata and objects
-/// files' peak sizes. Memory is `null` where the system does not tell it. The
-/// `CAUSET_TEST_IMPORT_REPORT` test hook asks for it, and nothing checks it.
+/// files' peak sizes; and what its large-file delta attempts cost (#328),
+/// in all and by the share of each version's bytes in new chunks, with what
+/// each version written as a delta would have cost as chunks, which the
+/// import measures only when a report is asked for. Memory is `null` where
+/// the system does not tell it. The `CAUSET_TEST_IMPORT_REPORT` test hook
+/// asks for it, and nothing checks it.
 /// It is written before the import's summary, so a file that cannot be
 /// written fails the command although the repository was imported.
 fn write_cost(file: &str, elapsed: std::time::Duration, cost: &causet_import::Cost) -> GitResult<()> {
@@ -330,6 +336,23 @@ fn write_cost(file: &str, elapsed: std::time::Duration, cost: &causet_import::Co
   report.set("peakMemory", bytes(causet_import::peak_memory()));
   report.set("heldMetadata", bytes(Some(cost.held_metadata)));
   report.set("heldObjects", bytes(Some(cost.held_objects)));
+  let attempts = |attempts: &causet_store::delta::Attempts| {
+    let number = |number: u64| Value::Number(number as f64);
+    let mut entry = Object::new();
+    entry.set("attempts", number(attempts.attempts));
+    entry.set("written", number(attempts.written));
+    entry.set("lost", number(attempts.lost));
+    entry.set("seconds", seconds(attempts.took));
+    entry.set("lostSeconds", seconds(attempts.lost_took));
+    entry.set("writtenBytes", bytes(Some(attempts.written_bytes)));
+    entry.set("lostBytes", bytes(Some(attempts.lost_bytes)));
+    entry.set("chunkBytes", bytes(attempts.chunk_bytes));
+    entry
+  };
+  let mut deltas = attempts(&cost.deltas.all);
+  let shares = cost.deltas.by_new_share.iter().map(|share| Value::Object(attempts(share)));
+  deltas.set("byNewShare", Value::Array(shares.collect()));
+  report.set("deltas", Value::Object(deltas));
   std::fs::write(file, format!("{}\n", stringify(&Value::Object(report))))
     .map_err(|error| crate::envelope::io_failure(&error, "open", file))
 }

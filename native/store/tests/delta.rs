@@ -176,6 +176,130 @@ fn a_version_is_a_delta_only_when_smaller_than_its_chunks() {
 }
 
 #[test]
+fn the_writer_accounts_for_each_delta_attempt_and_what_the_losing_ones_cost() {
+  let root = scratch("account");
+  let mut writer = StoreWriter::create(&root, GitAlgorithm::Sha1).unwrap();
+  let first = varied(SIZE, 1);
+  let other = varied(SIZE, 2);
+  let mut edited = first.clone();
+  edited[500_000..500_016].copy_from_slice(&[0xab; 16]);
+  writer.put_content(&first).unwrap();
+  writer.put_content(&other).unwrap();
+  assert_eq!(*writer.delta_account(), delta::DeltaAccount::default(), "whole content attempts nothing");
+  // Loses: against `other` the delta is as large as the content, and nearly
+  // every chunk of `edited` is held already.
+  writer
+    .put_version(&edited, Some(Base { id: NativeId::of(Type::Content, &other), bytes: &other }))
+    .unwrap();
+  // Wins: half of it is new, the chunk across the join among it, so over
+  // half and under six tenths of its bytes are in chunks the store lacks.
+  let half = [&first[..SIZE / 2], &varied(SIZE / 2, 5)[..]].concat();
+  writer
+    .put_version(&half, Some(Base { id: NativeId::of(Type::Content, &first), bytes: &first }))
+    .unwrap();
+  // No attempt: under 1 MiB, or against a base the store does not hold.
+  let small_base = varied(600_000, 3);
+  let mut small = small_base.clone();
+  small[1000] ^= 1;
+  let small_base_id = writer.put_content(&small_base).unwrap();
+  writer.put_version(&small, Some(Base { id: small_base_id, bytes: &small_base })).unwrap();
+  let unheld = varied(SIZE, 4);
+  let mut after_unheld = unheld.clone();
+  after_unheld[10] ^= 1;
+  writer
+    .put_version(&after_unheld, Some(Base { id: NativeId::of(Type::Content, &unheld), bytes: &unheld }))
+    .unwrap();
+
+  let account = writer.delta_account().clone();
+  let all = &account.all;
+  assert_eq!((all.attempts, all.written, all.lost), (2, 1, 1));
+  // Random bytes do not compress, so the losing delta is about the content's size.
+  assert!(all.lost_bytes > SIZE as u64 * 9 / 10, "{} bytes", all.lost_bytes);
+  assert!(all.written_bytes > 0 && all.written_bytes < all.lost_bytes);
+  // Times are counted, never checked, but compressing a mebibyte takes far
+  // longer than the clock's resolution, and the lost ones are among all.
+  assert!(all.lost_took > std::time::Duration::ZERO);
+  assert!(all.took >= all.lost_took);
+  let attempted: Vec<(usize, u64, u64)> = account
+    .by_new_share
+    .iter()
+    .enumerate()
+    .filter(|(_, share)| share.attempts > 0)
+    .map(|(tenth, share)| (tenth, share.attempts, share.lost))
+    .collect();
+  assert_eq!(attempted, [(0, 1, 1), (5, 1, 0)]);
+  assert_eq!(account.by_new_share[0].lost_took, all.lost_took);
+  assert_eq!(account.by_new_share[0].lost_bytes, all.lost_bytes);
+  assert_eq!(account.by_new_share[5].written_bytes, all.written_bytes);
+  // Unless asked, a written delta's chunks are not measured.
+  assert_eq!(account.by_new_share[5].chunk_bytes, None);
+  assert_eq!(all.chunk_bytes, None);
+  writer.finish(&no_refs()).unwrap();
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_writer_asked_to_measure_written_deltas_learns_what_their_chunks_would_cost() {
+  let root = scratch("measured");
+  let versions = versions(3);
+  let mut writer = StoreWriter::create(&root, GitAlgorithm::Sha1).unwrap();
+  writer.measure_written_deltas();
+  put_chain(&mut writer, &versions, None);
+  let account = writer.delta_account().clone();
+  // Each later version is a 16-byte edit: one new chunk in about 130.
+  assert_eq!((account.all.attempts, account.all.written, account.all.lost), (2, 2, 0));
+  let share = &account.by_new_share[0];
+  assert_eq!(share.attempts, 2);
+  let chunks = share.chunk_bytes.expect("measured");
+  // A delta of a 16-byte edit is tens of bytes; its chunks cost their list,
+  // over 33 bytes for each of a hundred or more chunks, and the new chunk's
+  // frame.
+  assert!(share.written_bytes < 1_000, "{} bytes", share.written_bytes);
+  assert!(chunks > 2 * 100 * 33, "{chunks} bytes");
+  assert_eq!(account.all.chunk_bytes, Some(chunks));
+  // A tenth with no attempt measured nothing, and says so as 0.
+  assert_eq!(account.by_new_share[9].chunk_bytes, Some(0));
+  writer.finish(&no_refs()).unwrap();
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_version_all_in_new_chunks_is_counted_in_the_last_tenth() {
+  let root = scratch("all-new");
+  let mut writer = StoreWriter::create(&root, GitAlgorithm::Sha1).unwrap();
+  let base = varied(SIZE, 1);
+  writer.put_content(&base).unwrap();
+  let fresh = varied(SIZE, 6);
+  writer
+    .put_version(&fresh, Some(Base { id: NativeId::of(Type::Content, &base), bytes: &base }))
+    .unwrap();
+  let account = writer.delta_account();
+  assert_eq!(account.all.attempts, 1);
+  assert_eq!(account.by_new_share[9].attempts, 1);
+  writer.finish(&no_refs()).unwrap();
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn measuring_asked_for_after_a_written_delta_leaves_what_it_missed_unmeasured() {
+  let root = scratch("late");
+  let versions = versions(3);
+  let mut writer = StoreWriter::create(&root, GitAlgorithm::Sha1).unwrap();
+  put_chain(&mut writer, &versions[..2], None);
+  writer.measure_written_deltas();
+  put_chain(&mut writer, &versions[2..], Some(&versions[1]));
+  let account = writer.delta_account().clone();
+  assert_eq!(account.all.written, 2);
+  // The first delta was written unmeasured, so neither the whole account
+  // nor its tenth can say what both would have cost as chunks.
+  assert_eq!(account.all.chunk_bytes, None);
+  assert_eq!(account.by_new_share[0].chunk_bytes, None);
+  assert_eq!(account.by_new_share[1].chunk_bytes, Some(0));
+  writer.finish(&no_refs()).unwrap();
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_store_added_to_continues_a_chain_it_holds() {
   let root = scratch("added");
   let versions = versions(10);

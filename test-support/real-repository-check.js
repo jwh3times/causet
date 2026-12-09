@@ -24,9 +24,11 @@
  *
  * What each import cost is reported, never checked (#347), from import's own
  * report (`CAUSET_TEST_IMPORT_REPORT`): its time, in all and by phase, the
- * `cst import` process's peak memory where the system reports it (Linux),
- * in all and as each phase ended, and the peak sizes of the metadata and
- * of the commits', tags' and trees' Git bytes it held on disk (#405). After
+ * `cst import` process's peak memory, in all and, on Linux, as each phase
+ * ended (on Windows it is read from outside the process, `peak-memory.js`),
+ * the peak sizes of the metadata and of the commits', tags' and trees' Git
+ * bytes it held on disk (#405), and what its large-file delta attempts cost
+ * (#328). After
  * every check, one more commit is imported into the full import's copy,
  * which `cst fsck` then checks: what a small incremental import costs a
  * store that size (#324).
@@ -39,6 +41,7 @@ import path from "node:path";
 import { cstCommand, cstPrefix } from "./cst-command.js";
 import { sameAsFull, sameStores, storeState } from "./import-checks.js";
 import { compareCopy, withoutGit } from "./native-kind.js";
+import { spawnMeasured } from "./peak-memory.js";
 import { aliasRows } from "./native-store.js";
 import { REAL_REPOSITORIES } from "./real-repositories.js";
 import { storageGate } from "./storage-gate.js";
@@ -103,8 +106,14 @@ export async function checkRepository({ name, env, base = os.tmpdir() }) {
   const cost = path.join(root, "cost.json");
   const imported = (label, from, into, more = {}) => {
     fs.rmSync(cost, { force: true });
-    run(cstCommand, [...cstPrefix(), "import", from, into], root, env({ ...OPT_IN, ...more, CAUSET_TEST_IMPORT_REPORT: cost }));
-    report.imports[label] = JSON.parse(fs.readFileSync(cost, "utf8"));
+    const args = [...cstPrefix(), "import", from, into];
+    const result = spawnMeasured(cstCommand, args, { cwd: root, env: env({ ...OPT_IN, ...more, CAUSET_TEST_IMPORT_REPORT: cost }), timeout: LIMIT });
+    assert.equal(result.status, 0, `${path.basename(cstCommand)} ${args.join(" ")}: ${result.error ?? result.stderr}`);
+    const reported = JSON.parse(fs.readFileSync(cost, "utf8"));
+    // Linux tells import its own peak; on Windows it is read from outside
+    // the process, as it ended (#328).
+    reported.peakMemory ??= result.peakMemory;
+    report.imports[label] = reported;
   };
   try {
     const source = path.join(root, "source");

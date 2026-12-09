@@ -39,7 +39,8 @@ mirror.
 ## Build, Test, and Development Commands
 
 Developing and testing need Node.js 24+, Git 2.40+ and the Rust toolchain
-`native/rust-toolchain.toml` pins. The released `cst` is the Rust executable
+`native/rust-toolchain.toml` pins, and on Windows PowerShell 7 (`pwsh`),
+which reads a process's peak memory for the suites (#328). The released `cst` is the Rust executable
 in `native/`, which needs Git only, and it is what the suites run (#243):
 `npm run build:native` builds it, and `npm test` fails without it. There are
 no npm dependencies.

@@ -13,6 +13,9 @@ run history-changing manual experiments in a valuable repository.
   verifies the immediate `git-too-old` fallback instead; Git 2.46 or newer
   for the generated-history corpus's reftable histories, which skip on older
   Git)
+- on Windows, PowerShell 7 (`pwsh`), which reads a process's peak memory
+  from outside it for the real-repository corpora and its own test
+  (`test-support/peak-memory.js`, #328)
 - a clean source checkout for release qualification
 - enough system temporary space for disposable repositories
 
@@ -748,15 +751,31 @@ CAUSET_REAL_REPOSITORIES=causet node --test test/real-repositories.test.js
   with their parts, the bytes native history adds, the number of Git
   objects, how many shared deltas the
   incremental import check compared (#338), and what each import cost
-  (#347). Import reports these numbers itself (`CAUSET_TEST_IMPORT_REPORT`):
+  (#347), in one table, with its delta attempts in a second (#328). Import
+  reports these numbers itself (`CAUSET_TEST_IMPORT_REPORT`), but for its
+  peak memory on Windows:
   - its time, in all and by phase;
   - the peak size of the metadata it held on disk until its container
     closed (`import.metadata`, storage.md §3.2);
   - the peak size of the Git bytes of the commits, tags and trees it held
     on disk until it stored them (`import.objects`, #405);
-  - the `cst import` process's peak memory, in all and as each phase ended.
-    This is Linux's high-water mark, and unavailable on Windows, where a
-    process cannot read its own without unsafe code.
+  - the `cst import` process's peak memory: on Linux import's own report,
+    Linux's high-water mark, in all and as each phase ended. On Windows a
+    process cannot read its own without unsafe code, so the check runs each
+    import under PowerShell 7 and reads the process's peak working set from
+    outside it once it ends (`test-support/peak-memory.js`, #328). There it
+    is the whole import's figure only;
+  - what its large-file delta attempts cost (storage.md §5.1, #328): how
+    many versions it compressed as a delta, how many of those it wrote and
+    how many lost to their chunks, the seconds all the attempts and the
+    losing ones took, and the bytes the losing deltas came to. The same
+    figures are broken down by the share of each version's bytes in chunks
+    the store did not hold yet, in tenths, with the bytes the written deltas
+    took against what their versions would have taken as chunks. That
+    breakdown is the evidence for any rule that skips an attempt early,
+    which would change §5.1 and is the owner's decision. Since the check
+    always asks for the report, each import's time includes the frames that
+    measuring compresses.
 
   After every check, one more commit, a new file at the top of the tree, is
   imported into the full import's copy, and `cst fsck` checks the copy
@@ -1052,11 +1071,38 @@ the real-repository check reports each import's cost (#347):
     place, and adding the import operation's head
     ([operations.md §4.2](native-history/operations.md#42-the-import-operation)).
 - `peakMemory`: the process's peak in bytes. It and each phase's figure are
-  `null` off Linux.
+  `null` off Linux; on Windows the real-repository check reads the whole
+  import's peak from outside the process instead (#328).
 - `heldMetadata`: the held metadata file's peak size in bytes.
 - `heldObjects`: the peak size in bytes of the file holding the Git bytes of
   the commits, tags and trees import read, until it stored them
   (`import.objects`, #405).
+- `deltas`: what its large-file delta attempts cost (#328). An attempt is a
+  version
+  [storage.md §5.1](native-store/storage.md#51-when-a-delta-is-written)
+  compresses against its base: one of at least 1 MiB, whose base the store
+  holds present under the depth limit, the two within 2 GiB together. It is
+  written when the delta is smaller than the version's chunks, and
+  otherwise lost.
+  - `attempts`, `written` and `lost`;
+  - `seconds`: the time all the attempts took, each the delta's compression
+    and, where §5.1 measures it, the frame of the version's new chunks;
+    `lostSeconds`, the losing ones' time;
+  - `writtenBytes` and `lostBytes`: the bytes of the delta records written,
+    and of those the losing attempts produced, which import then did not
+    store;
+  - `chunkBytes`: what the versions written as deltas would have taken as
+    chunks, their chunk lists' records and one frame of each one's new
+    chunks, as §5.1 measures them;
+  - `byNewShare`: ten entries with the same fields, one for each tenth of
+    the share of a version's bytes in chunks the store did not hold yet, the
+    last holding all-new versions too.
+
+  Asked for a report, import measures `chunkBytes` by compressing one more
+  frame for each written delta whose version §5.1 did not frame. That
+  changes the import's time, never a byte it stores or prints:
+  `test/native-import.test.js` imports the same history with and without
+  the report and compares the stores byte for byte.
 
 `CAUSET_TEST_IMPORT_WITHOUT_HISTORY=1`, inert unless it is set exactly, makes
 `cst import` write no native history: no native commit, native tag, fact
