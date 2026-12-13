@@ -9,6 +9,12 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.17] - 2026-12-13
+
+### Changed
+
+- ci(version): run the stamp job in the release environment (#554)
+
 ## [0.36.16] - 2026-12-13
 
 ### Changed
