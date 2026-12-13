@@ -1,0 +1,25 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxm1y61rf20ae114e837",
+      "mode": "compact",
+      "sourceRef": "ci/release-environment",
+      "sourceHead": "c6dd5c204e6a922a2601b91743f4ab8367023a8b",
+      "sourceSubject": "ci(version): run the stamp job in the release environment",
+      "targetBefore": "3336d4278cfd8ca90859f3036ada998906573b77",
+      "landingCommit": "d73ca01dae1ed1ad680b694d21854699c8e54edc",
+      "base": "3336d4278cfd8ca90859f3036ada998906573b77",
+      "absorbedCommits": [
+        "c6dd5c204e6a922a2601b91743f4ab8367023a8b"
+      ],
+      "absorbedChanges": [
+        "ch_0mxlyvl9d35ebe27e7973"
+      ],
+      "resultTree": "7958768f6d0b64ab69a92aeed3335592157fb1b2",
+      "createdAt": "2026-12-13T16:22:36.890Z"
+    }
+  ]
+}
