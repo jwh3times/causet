@@ -20,10 +20,14 @@ name: version
 # The push uses a token from the release GitHub App, the main ruleset's bypass
 # actor for it: `GITHUB_TOKEN` cannot bypass a ruleset. The App's client ID is
 # the RELEASE_APP_CLIENT_ID variable and its private key the
-# RELEASE_APP_PRIVATE_KEY secret. `[skip ci]` keeps the stamp commit from
-# starting ci.yml, and so release.yml, or this workflow again. The stamp
-# commit is Git's own commit, with no cst provenance: it only writes the
-# changelog (ADR-0049).
+# RELEASE_APP_PRIVATE_KEY secret. That secret is an environment secret of
+# `release`, not a repository secret, because a repository secret is readable
+# by a workflow on any branch. `release`'s deployment-branch policy admits
+# only `main`, so only a job running on main can read the key. The
+# environment and its policy live in repository settings, not in this file.
+# `[skip ci]` keeps the stamp commit from starting ci.yml, and so
+# release.yml, or this workflow again. The stamp commit is Git's own commit,
+# with no cst provenance: it only writes the changelog (ADR-0049).
 
 on:
   push:
@@ -44,6 +48,8 @@ jobs:
     name: stamp the changelog and tag the landing
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Holds the release App's private key; its branch policy admits only main (see header).
+    environment: release
     steps:
       - name: Create the release App token
         id: app-token
