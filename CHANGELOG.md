@@ -9,6 +9,12 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.16] - 2026-12-13
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#552)
+
 ## [0.36.15] - 2026-12-11
 
 ### Changed
