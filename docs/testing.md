@@ -1655,6 +1655,12 @@ is the record of what they are and why:
   token (ADR-0049). `GITHUB_TOKEN` cannot bypass a ruleset. The App's client
   ID is the `RELEASE_APP_CLIENT_ID` variable and its key the
   `RELEASE_APP_PRIVATE_KEY` secret; it is installed with Contents write.
+  The key is an environment secret of `release`, which `version.yml`'s job
+  declares, not a repository secret, because a repository secret is
+  readable by a workflow on any branch. The environment's deployment-branch
+  policy admits only `main`, so a workflow on another branch cannot read the
+  key. The environment, its policy and the secret are set in repository
+  settings, not in code.
 - **Only `static checks` is required.** The suite jobs do not run for a
   documentation-only pull request, and a required check that never runs
   blocks forever.
@@ -1875,7 +1881,8 @@ workflow may create a `v*` tag; the release GitHub App is installed on the
 repository with Contents write and is an "Always allow" bypass actor on
 "main: changes arrive by pull request with static checks", with its client
 ID in the `RELEASE_APP_CLIENT_ID` variable and its private key in the
-`RELEASE_APP_PRIVATE_KEY` secret, so `version.yml` can push the stamp
+`RELEASE_APP_PRIVATE_KEY` secret of the `release` environment, whose
+deployment-branch policy admits only `main`, so `version.yml` can push the stamp
 commit and the tag; and `NPM_PUBLISH` is `false` while
 npm/cli#9969 is open. Before
 `NPM_PUBLISH` goes back to `true`, the `npm-promote` environment needs an
