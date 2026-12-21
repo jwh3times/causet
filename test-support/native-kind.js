@@ -46,6 +46,63 @@ import { cstCommand, cstPrefix } from "./cst-command.js";
 /** Whether this run is the native-kind mode. */
 export const nativeKind = process.env.CAUSET_KIND === "native";
 
+// CAUSET_KIND_TIMING=1 prints one JSON line per suite file (#395). Measure
+// only the mode's hooks, excluding tests that call compareCopy themselves.
+// Each file has its own process. Within a pool the children overlap, so
+// charge the union of their lifetimes to each side, including launch time.
+let timing;
+
+function suiteTiming(file) {
+  const phases = {};
+  const active = new Map();
+  let totalMs = 0;
+  let current;
+  function start(key, row, field) {
+    if (!active.has(key)) active.set(key, { since: performance.now(), count: 0 });
+    const interval = active.get(key);
+    interval.count++;
+    return () => {
+      if (--interval.count === 0) {
+        row[field] += performance.now() - interval.since;
+        active.delete(key);
+      }
+    };
+  }
+  function begin(name) {
+    current = name;
+    const row = phases[name] ??= { ms: 0, git: 0, cst: 0, gitMs: 0, cstMs: 0 };
+    return start(name, row, "ms");
+  }
+  let endPhase;
+  return {
+    phase(name) {
+      endPhase?.();
+      endPhase = name && begin(name);
+    },
+    begin,
+    child(command) {
+      const side = command === "git" ? "git" : "cst";
+      const row = phases[current];
+      row[side]++;
+      return start(current + side, row, side + "Ms");
+    },
+    async measure(check, ...args) {
+      const since = performance.now();
+      timing = this;
+      try {
+        await check(...args);
+      } finally {
+        this.phase();
+        timing = undefined;
+        totalMs += performance.now() - since;
+      }
+    },
+    print() {
+      console.log("native-kind timing " + JSON.stringify({ file, totalMs, phases }));
+    },
+  };
+}
+
 /**
  * The repositories the suites make that import refuses, each with why. A
  * refusal matches when its suite file and test name are these and its
@@ -243,16 +300,21 @@ export function installNativeKind({ beforeEach, afterEach, after, env }) {
   const testDirectories = [];
   let copiesMade = 0;
   const file = path.basename(process.argv[1] ?? "");
+  const report = process.env.CAUSET_KIND_TIMING === "1" ? suiteTiming(file) : null;
 
   const check = async (directories, testName) => {
     const problems = [];
+    timing?.phase("discovery");
     for (const repository of directories.flatMap((each) => repositories(each, env))) {
       const state = fingerprint(repository, env);
       if (compared.get(repository.common) === state) continue;
       compared.set(repository.common, state);
       const destination = path.join(copies, String(++copiesMade));
+      timing?.phase("import");
       problems.push(...await compare(repository, destination, { env, file, testName }));
+      timing?.phase("cleanup");
       fs.rmSync(destination, { recursive: true, force: true, maxRetries: 3 });
+      timing?.phase("discovery");
     }
     // A known difference is left out, and one its test no longer shows fails
     // it, so that the entry goes once its issue is fixed.
@@ -270,6 +332,8 @@ export function installNativeKind({ beforeEach, afterEach, after, env }) {
     }
   };
 
+  const inspect = report ? report.measure.bind(report, check) : check;
+
   // A subtest runs these hooks too, inside its parent's, so each test's
   // directory and the one it replaced are kept on a stack.
   const running = [];
@@ -282,11 +346,12 @@ export function installNativeKind({ beforeEach, afterEach, after, env }) {
   afterEach(async (t) => {
     const { own, outer } = running.pop();
     point(outer);
-    await check([own], t.fullName);
+    await inspect([own], t.fullName);
   });
   // Last, everything the file made, inside a test or not, so a fixture one
   // test made and later tests changed is compared as they left it.
-  after(() => check([suite, ...testDirectories], "(outside any test)"));
+  after(() => inspect([suite, ...testDirectories], "(outside any test)"));
+  if (report) after(() => report.print());
 }
 
 /** A repository's refs and HEAD, which are all an import of it reads from. */
@@ -340,7 +405,8 @@ function repositories(directory, env) {
  * runs past `PROCESS_LIMIT` is stopped, which fails its comparison.
  */
 function run(command, args, { cwd, env, input, limit = PROCESS_LIMIT }) {
-  return new Promise((resolve) => {
+  const done = timing?.child(command);
+  const result = new Promise((resolve) => {
     const child = spawn(command, args, { cwd, env, timeout: limit });
     const ending = bounded(child);
     const [stdout, stderr] = [[], []];
@@ -355,13 +421,17 @@ function run(command, args, { cwd, env, input, limit = PROCESS_LIMIT }) {
     child.stdin.on("error", () => {});
     child.stdin.end(input);
   });
+  return done ? result.finally(done) : result;
 }
 
 /** Git as import reads a repository: every object as stored, no replacement. */
 function git(cwd, args, env, input) {
-  return spawnSync("git", args, {
+  const done = timing?.child("git");
+  const result = spawnSync("git", args, {
     cwd, env: env({ GIT_NO_REPLACE_OBJECTS: "1" }), input, encoding: "buffer", maxBuffer: 256 * 1024 * 1024,
   });
+  done?.();
+  return result;
 }
 
 function gitAsync(cwd, args, env, input, limit) {
@@ -432,6 +502,7 @@ const HELD = 64 * 1024 * 1024;
  * group's `cat-file --batch`. Every `cst` here runs without Git.
  */
 export async function compareCopy(repository, destination, { env, where, width = os.availableParallelism(), limit, undo = false }) {
+  timing?.phase("verify");
   const verified = await read(destination, ["import", "--verify"], env, limit);
   if (verified.status !== 0) {
     return [`${where}: import --verify failed: ${verified.stderr}`];
@@ -440,6 +511,7 @@ export async function compareCopy(repository, destination, { env, where, width =
   // which is the HEAD import records. It runs where no file is named like a
   // revision: inside a Git directory, `rev-parse HEAD` of an unborn branch
   // would name the file `HEAD` instead of failing.
+  timing?.phase("refs");
   const inGit = (args) => ["--git-dir", repository.common, ...args];
   const neutral = path.dirname(destination);
   const format = git(neutral, inGit(["rev-parse", "--show-object-format"]), env).stdout.toString().trim();
@@ -471,7 +543,11 @@ export async function compareCopy(repository, destination, { env, where, width =
   };
   const jobs = [];
   const same = (gitArgs, cstArgs, translate) => jobs.push(async () => {
+    // Ref and tree jobs share a pool. Both children start before the
+    // first await, and retain their job's phase even if another starts.
+    const done = timing?.begin(gitArgs[0] === "ls-tree" ? "trees" : "refs");
     const [expected, answered] = await Promise.all([gitAsync(neutral, inGit(gitArgs), env), read(destination, cstArgs, env)]);
+    done?.();
     const answer = translate(expected.stdout.toString("latin1"));
     differs(`git ${gitArgs.join(" ")}`, { status: expected.status, stdout: Buffer.from(answer, "latin1") }, answered);
   });
@@ -487,7 +563,9 @@ export async function compareCopy(repository, destination, { env, where, width =
       same(["ls-tree", "-r", "-t", "-l", tip], ["ls-tree", "-r", "-t", "-l", rows.get(tip)], entries);
     }
   }
+  timing?.phase();
   await pool(jobs.splice(0), width);
+  timing?.phase("objects");
   // Every object's type, size and Git bytes, read by as few processes on
   // each side as hold at most `HELD` bytes each: one `git cat-file --batch`
   // and one `cst cat-file --batch` per group, compared object by object
@@ -536,6 +614,7 @@ export async function compareCopy(repository, destination, { env, where, width =
       problems.push(`${where}: ${shown}: cst answered ${native.length} objects, git ${objects.length}`);
     }
   }
+  timing?.phase("history");
   problems.push(...await compareHistory({ repository, destination, env, where, width, limit, undo, rows, format, id, neutral, inGit, differs, refs, lines }));
   return problems;
 }
@@ -680,9 +759,11 @@ async function compareHistory({ repository, destination, env, where, width, limi
     }
   }
   await pool(jobs.splice(0), width);
+  timing?.phase("records");
   problems.push(...await compareRecords({ repository, destination, env, where, format, rows, neutral, inGit }));
 
   if (undo && commits.length > 0) {
+    timing?.phase("undo");
     let stage = "";
     const nameReads = () => {
       const reads = [];
