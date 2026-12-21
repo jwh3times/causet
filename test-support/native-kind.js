@@ -52,8 +52,37 @@ export const nativeKind = process.env.CAUSET_KIND === "native";
 // charge the union of their lifetimes to each side, including launch time.
 let timing;
 
+function sample(row) {
+  row.count++;
+  const since = performance.now();
+  return () => { row.ms += performance.now() - since; };
+}
+
+// CAUSET_TRACE is --trace-git. Durations include session queries and
+// cache hits, but only new processes contribute to the launch count.
+function traceGit(row, result) {
+  const trace = row.trace ??= { starts: 0, ms: 0, unavailable: 0, commands: {} };
+  const pattern = /^\[cst trace\] ([\d.]+)ms git ([\w-]+) \((new process|new persistent process|reused persistent process|cache hit)\)\r?$/gm;
+  let observed = false;
+  for (const [, ms, command, detail] of result.stderr.toString().matchAll(pattern)) {
+    observed = true;
+    const item = trace.commands[command] ??= { starts: 0, calls: 0, ms: 0 };
+    item.calls++;
+    item.ms += Number(ms);
+    trace.ms += Number(ms);
+    if (detail.startsWith("new ")) {
+      item.starts++;
+      trace.starts++;
+    }
+  }
+  if (!observed) trace.unavailable++;
+}
+
 function suiteTiming(file) {
   const phases = {};
+  const imports = { phases: {}, unavailable: 0 };
+  const prepare = { count: 0, ms: 0, git: 0, cst: 0, gitMs: 0, cstMs: 0 };
+  const records = { prepare, gitBacked: {}, native: {} };
   const active = new Map();
   let totalMs = 0;
   let current;
@@ -80,6 +109,41 @@ function suiteTiming(file) {
       endPhase = name && begin(name);
     },
     begin,
+    prepare() {
+      const before = { ...phases.records };
+      const finish = sample(prepare);
+      return () => {
+        finish();
+        for (const key of ["git", "cst", "gitMs", "cstMs"]) {
+          prepare[key] += phases.records[key] - before[key];
+        }
+      };
+    },
+    record(backend, args) {
+      const command = args.filter((arg) => !arg.startsWith("--")).join(" ");
+      const row = records[backend][command] ??= { count: 0, ms: 0 };
+      const finish = sample(row);
+      return (result) => {
+        finish();
+        if (backend === "gitBacked") traceGit(row, result);
+      };
+    },
+    imported(file, result) {
+      traceGit(imports, result);
+      let entries;
+      try {
+        entries = Object.entries(JSON.parse(fs.readFileSync(file, "utf8")).phases);
+      } catch {
+        // A refused or interrupted import may leave no complete report.
+        imports.unavailable++;
+        return;
+      }
+      for (const [name, { seconds }] of entries) {
+        const phase = imports.phases[name] ??= { count: 0, ms: 0 };
+        phase.count++;
+        phase.ms += seconds * 1000;
+      }
+    },
     child(command) {
       const side = command === "git" ? "git" : "cst";
       const row = phases[current];
@@ -98,7 +162,7 @@ function suiteTiming(file) {
       }
     },
     print() {
-      console.log("native-kind timing " + JSON.stringify({ file, totalMs, phases }));
+      console.log("native-kind timing " + JSON.stringify({ file, totalMs, phases, records, imports }));
     },
   };
 }
@@ -438,10 +502,6 @@ function gitAsync(cwd, args, env, input, limit) {
   return run("git", args, { cwd, env: env({ GIT_NO_REPLACE_OBJECTS: "1" }), input, limit });
 }
 
-function cst(cwd, args, env) {
-  return run(cstCommand, [...cstPrefix(), ...args], { cwd, env: env(OPT_IN) });
-}
-
 let gitless = null;
 
 /**
@@ -480,7 +540,13 @@ async function pool(jobs, width) {
 /** Imports one repository and compares N1's answers on the copy with Git's. */
 async function compare(repository, destination, { env, file, testName }) {
   const where = `${file} › ${testName} › ${repository.path}`;
-  const imported = await cst(path.dirname(destination), ["import", repository.path, destination], env);
+  // Each destination is unique under the suite's disposable copies directory.
+  const cost = `${destination}-cost.json`;
+  const options = timing ? { ...OPT_IN, CAUSET_TRACE: "1", CAUSET_TEST_IMPORT_REPORT: cost } : OPT_IN;
+  const imported = await run(cstCommand, [...cstPrefix(), "import", repository.path, destination], {
+    cwd: path.dirname(destination), env: env(options),
+  });
+  timing?.imported(cost, imported);
   if (imported.status !== 0) {
     const reason = imported.stderr.toString().trim();
     const listed = REFUSALS.some((refusal) => refusal.file === file && refusal.test === testName
@@ -851,11 +917,15 @@ async function compareRecords({ repository, destination, env, where, format, row
   const report = (problem) => problems.push(`${where}: ${problem}`);
   const scratch = `${destination}-original`;
   const work = `${destination}-work`;
+  // Include legacy migration in setup. Ref discovery and cleanup stay in
+  // the enclosing records phase, even when there is no scratch copy.
+  let prepared = timing?.prepare();
   try {
     borrow(repository, scratch, { env, format, neutral, inGit });
     fs.mkdirSync(work, { recursive: true });
     const original = (args) => run(cstCommand, [...cstPrefix(), ...args], {
-      cwd: work, env: env({ GIT_DIR: scratch, GIT_WORK_TREE: work, GIT_NO_REPLACE_OBJECTS: "1" }),
+      cwd: work, env: env({ GIT_DIR: scratch, GIT_WORK_TREE: work, GIT_NO_REPLACE_OBJECTS: "1",
+        ...(timing && args[0] !== "migrate" && { CAUSET_TRACE: "1" }) }),
     });
     // The Git-backed cst refuses a history only under the legacy names until
     // it is migrated, and reads one with a ref under the current names too.
@@ -888,12 +958,18 @@ async function compareRecords({ repository, destination, env, where, format, row
     const headUnnamed = head.status === 0 && git(neutral, inGit(["for-each-ref", "--count=1", "--format=%(refname)",
       "--contains", head.stdout.toString().trim(), "refs/heads/", "refs/tags/", "refs/remotes/"]), env).stdout.length === 0;
     let unused = null;
+    prepared?.();
+    prepared = undefined;
     for (const args of RECORD_READS) {
       if (args[0] === "provenance" && headUnnamed) continue;
       const shown = `cst ${args.join(" ")}`;
       // One at a time on the original's side, whose reads may write its state.
+      const gitDone = timing?.record("gitBacked", args);
       const expected = await original(args);
+      gitDone?.(expected);
+      const nativeDone = timing?.record("native", args);
       const answered = await read(destination, args, env);
+      nativeDone?.();
       if (answered.status === null || answered.status === 101) {
         report(`${shown}: cst ended with ${answered.status ?? "a signal"}: ${answered.stderr}`);
         continue;
@@ -939,6 +1015,7 @@ async function compareRecords({ repository, destination, env, where, format, row
       }
     }
   } finally {
+    prepared?.();
     for (const made of [scratch, work]) fs.rmSync(made, { recursive: true, force: true, maxRetries: 3 });
   }
   return problems;

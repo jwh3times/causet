@@ -212,6 +212,67 @@ test("a native copy that answers otherwise than Git fails the test that left the
     String.raw`cat-file --batch of \d+ objects from ${OBJECT_ID.source}: git answers ${OBJECT_ID.source} as ${OBJECT_ID.source} blob 10 "version 2\\n", cst ${OBJECT_ID.source} blob 10 "version 2!"`));
 });
 
+test("profiling preserves an import refusal when its measurements are missing or incomplete", () => {
+  for (const partial of [false, true]) {
+    const cli = rewritingCli({
+      when: `(args) => {
+        if (args[0] !== "import") return false;
+        if (${partial}) fs.writeFileSync(process.env.CAUSET_TEST_IMPORT_REPORT, "{");
+        return true;
+      }`,
+      skip: "", status: 1,
+    });
+    const run = runSuite("plain", { CAUSET_CLI: cli, CAUSET_KIND_TIMING: "1" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stdout, /import refused, and REFUSALS does not list it/);
+    const { imports } = JSON.parse(run.stdout.match(/native-kind timing (\{.*\})/)[1]);
+    assert.equal(imports.unavailable, 1);
+    assert.equal(imports.trace.unavailable, 1);
+    assert.deepEqual(imports.phases, {});
+  }
+});
+
+test("profiling reports import phases and nested Git launches separately from direct commands", () => {
+  const run = runSuite("records", { CAUSET_KIND_TIMING: "1" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const { phases, imports, records } = JSON.parse(run.stdout.match(/native-kind timing (\{.*\})/)[1]);
+  assert.equal(phases.import.git, 0);
+  assert.equal(imports.unavailable, 0);
+  for (const phase of ["source", "open", "reach", "walk", "content", "metadata"]) {
+    assert.equal(imports.phases[phase].count, 1);
+    assert.ok(imports.phases[phase].ms >= 0);
+  }
+  for (const row of [imports, records.gitBacked["metadata validate"]]) {
+    assert.ok(row.trace.starts > 0);
+    assert.ok(row.trace.commands["rev-parse"].starts > 0);
+    assert.ok(Object.values(row.trace.commands).every((item) => item.calls >= item.starts));
+    assert.ok(row.trace.ms >= 0);
+    assert.equal(row.trace.unavailable, 0);
+  }
+  assert.equal(records.native["metadata validate"].trace, undefined);
+});
+
+test("profiling separates scratch preparation and each backend's record commands", () => {
+  const run = runSuite("records", { CAUSET_KIND_TIMING: "1" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const { phases, records } = JSON.parse(run.stdout.match(/native-kind timing (\{.*\})/)[1]);
+  assert.equal(records.prepare.count, 1);
+  assert.equal(records.prepare.git, phases.records.git - 1); // One record-ref discovery.
+  assert.equal(records.prepare.cst, 0); // No migration.
+  assert.ok(records.prepare.gitMs > 0);
+  assert.ok(records.prepare.ms > 0);
+  assert.equal(phases.records.cst, 8);
+  let elapsed = records.prepare.ms;
+  for (const backend of [records.gitBacked, records.native]) {
+    for (const command of ["metadata validate", "metadata status", "receipts", "provenance"]) {
+      assert.equal(backend[command].count, 1);
+      assert.ok(backend[command].ms > 0);
+      elapsed += backend[command].ms;
+    }
+  }
+  assert.ok(elapsed <= phases.records.ms);
+});
+
 for (const shape of ["records", "legacy"]) {
   test(`N2's reads on the copy answer as Git and the Git-backed cst do on the original, which the comparison leaves unwritten (${shape})`, () => {
     const run = runSuite(shape);
