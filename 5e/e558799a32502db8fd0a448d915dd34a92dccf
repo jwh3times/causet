@@ -1,0 +1,31 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxxk85b48e24221e3588",
+      "mode": "compact",
+      "sourceRef": "perf/395-native-kind-timing",
+      "sourceHead": "719ce48edb90e8c1a6ec3adca5def131bd427458",
+      "sourceSubject": "Merge remote-tracking branch 'origin/main' into perf/395-native-kind-timing",
+      "targetBefore": "4cbed6f8d763313df78708f5a5c28e58324e9c24",
+      "landingCommit": "5ee558799a32502db8fd0a448d915dd34a92dccf",
+      "base": "4cbed6f8d763313df78708f5a5c28e58324e9c24",
+      "absorbedCommits": [
+        "6627bd539581ce55a772dafaded50fefd9fb5676",
+        "ea17f2d7eaddb4576c04ae121bbf679b38199872",
+        "18bd08cd9367b1ab83670c5b2ef9a6cbed766b3b",
+        "719ce48edb90e8c1a6ec3adca5def131bd427458"
+      ],
+      "absorbedChanges": [
+        "ch_0mxwyoaqsdee28a642957",
+        "ch_0mxwz9jfv4b9e6c8fcee6",
+        "ch_0mxxam4hl961421ecf906",
+        "git:719ce48edb90e8c1a6ec3adca5def131bd427458"
+      ],
+      "resultTree": "6d6af4d02a7d82ada9642bff3cf2815bdd2fc4ab",
+      "createdAt": "2026-12-21T17:39:43.498Z"
+    }
+  ]
+}
