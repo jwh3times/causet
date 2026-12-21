@@ -176,13 +176,17 @@ process.exitCode = real.status;
   return wrapper;
 }
 
+function timingReport(run) {
+  const reports = [...run.stdout.matchAll(/native-kind timing (\{.*\})/g)];
+  assert.equal(reports.length, 1, run.stdout);
+  return JSON.parse(reports[0][1]);
+}
+
 test("a repository a test leaves is imported, and N1's commands on the copy answer as Git does", () => {
   const run = runSuite("plain", { CAUSET_KIND_TIMING: "1" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /pass 2/);
-  const reports = [...run.stdout.matchAll(/native-kind timing (\{.*\})/g)];
-  assert.equal(reports.length, 1, run.stdout);
-  const { file, totalMs, phases } = JSON.parse(reports[0][1]);
+  const { file, totalMs, phases } = timingReport(run);
   assert.equal(file, "kind.test.mjs");
   // One import, four ref queries, two distinct tips and one object batch.
   assert.equal(phases.import.cst, 1);
@@ -210,6 +214,69 @@ test("a native copy that answers otherwise than Git fails the test that left the
   assert.match(run.stdout, /the native copy answers differently from its original/);
   assert.match(run.stdout, new RegExp(
     String.raw`cat-file --batch of \d+ objects from ${OBJECT_ID.source}: git answers ${OBJECT_ID.source} as ${OBJECT_ID.source} blob 10 "version 2\\n", cst ${OBJECT_ID.source} blob 10 "version 2!"`));
+});
+
+test("profiling preserves an import refusal when its measurements are missing or incomplete", () => {
+  for (const partial of [null, "{", '{"phases":{}}', '{"phases":{"source":{"seconds":0},"open":null}}',
+    '{"phases":{"source":{"seconds":-1}}}']) {
+    const cli = rewritingCli({
+      when: `(args) => {
+        if (args[0] !== "import") return false;
+        const report = ${JSON.stringify(partial)};
+        if (report) fs.writeFileSync(process.env.CAUSET_TEST_IMPORT_REPORT, report);
+        return true;
+      }`,
+      skip: "", status: 1,
+    });
+    const run = runSuite("plain", { CAUSET_CLI: cli, CAUSET_KIND_TIMING: "1" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stdout, /import refused, and REFUSALS does not list it/);
+    const { imports } = timingReport(run);
+    assert.equal(imports.unavailable, 1);
+    assert.equal(imports.trace.unavailable, 1);
+    assert.deepEqual(imports.phases, {});
+  }
+});
+
+test("profiling reports import phases and nested Git launches separately from direct commands", () => {
+  const run = runSuite("records", { CAUSET_KIND_TIMING: "1" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const { phases, imports, records } = timingReport(run);
+  assert.equal(phases.import.git, 0);
+  assert.equal(imports.unavailable, 0);
+  for (const phase of ["source", "open", "reach", "walk", "content", "metadata"]) {
+    assert.equal(imports.phases[phase].count, 1);
+    assert.ok(imports.phases[phase].ms >= 0);
+  }
+  for (const row of [imports, records.gitBacked["metadata validate"]]) {
+    assert.ok(row.trace.starts > 0);
+    assert.ok(row.trace.commands["rev-parse"].starts > 0);
+    assert.ok(Object.values(row.trace.commands).every((item) => item.calls >= item.starts));
+    assert.ok(row.trace.ms >= 0);
+    assert.equal(row.trace.unavailable, 0);
+  }
+  assert.equal(records.native["metadata validate"].trace, undefined);
+});
+
+test("profiling separates scratch preparation and each backend's record commands", () => {
+  const run = runSuite("records", { CAUSET_KIND_TIMING: "1" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const { phases, records } = timingReport(run);
+  assert.equal(records.prepare.count, 1);
+  assert.equal(records.prepare.git, phases.records.git - 1); // One record-ref discovery.
+  assert.equal(records.prepare.cst, 0); // No migration.
+  assert.ok(records.prepare.gitMs > 0);
+  assert.ok(records.prepare.ms > 0);
+  assert.equal(phases.records.cst, 8);
+  let elapsed = records.prepare.ms;
+  for (const backend of [records.gitBacked, records.native]) {
+    for (const command of ["metadata validate", "metadata status", "receipts", "provenance"]) {
+      assert.equal(backend[command].count, 1);
+      assert.ok(backend[command].ms > 0);
+      elapsed += backend[command].ms;
+    }
+  }
+  assert.ok(elapsed <= phases.records.ms);
 });
 
 for (const shape of ["records", "legacy"]) {

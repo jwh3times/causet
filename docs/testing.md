@@ -363,6 +363,26 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
   comparison time. Files also run in parallel, so use the suite duration
   for the whole run. Timings never gate a test.
 
+  Two fields break down time already counted in `phases` (#561). Each
+  measurement gives a sample count (`count`) and summed milliseconds (`ms`).
+
+  - `records.prepare` covers scratch setup, including any legacy migration,
+    and gives the same direct process figures as a phase. Initial ref
+    discovery, comparing answers and cleanup stay in `phases.records`.
+    Compare `records.gitBacked` and `records.native` by command to see how
+    long each side took to read the records.
+  - `imports.phases` groups the importer's own timings by phase.
+    `imports.unavailable` counts imports without usable phase measurements,
+    including refusals. The comparison still checks the import's result.
+
+  `imports.trace` and each Git-backed read's `trace` summarize Git activity
+  observed inside cst. Under `commands`, `calls` includes cache hits and
+  session queries, while `starts` counts only new processes. Trace `ms`
+  sums call durations already inside the command time. `trace.unavailable`
+  counts invocations with no recognized trace lines. Compare runs with the
+  same instrumentation because tracing and the import report's extra delta
+  measurements add work.
+
 The conformance fixtures and the frozen oracle corpora name no native
 command, so they take part only through the repositories their suites make,
 which this mode imports like any other. `test/native-kind.test.js` checks the
