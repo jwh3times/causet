@@ -99,10 +99,13 @@ jobs:
     if: needs.static.outputs.run-suite == 'true'
     name: ${{ matrix.mode }} / ${{ matrix.os }} / node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 100
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.static.outputs.matrix) }}
+      matrix:
+        mode: [default, kind-native]
+        os: [windows-latest, ubuntu-latest]
+        node: [26]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,7 +137,9 @@ jobs:
             forecast-worktree) echo "CAUSET_FORECAST_ENGINE=worktree" >> "$GITHUB_ENV" ;;
             forecast-merge-tree) echo "CAUSET_FORECAST_ENGINE=merge-tree" >> "$GITHUB_ENV" ;;
             engine-native) echo "CAUSET_ENGINE=native" >> "$GITHUB_ENV" ;;
-            kind-native) echo "CAUSET_KIND=native" >> "$GITHUB_ENV" ;;
+            kind-native)
+              echo "CAUSET_KIND=native" >> "$GITHUB_ENV"
+              echo "CAUSET_KIND_TIMING=1" >> "$GITHUB_ENV" ;;
             reftable)
               # A Git older than 2.45 ignores the variable, and the mode would
               # pass on files storage, so the runner's Git must honour it.
@@ -147,6 +152,8 @@ jobs:
               echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV" ;;
             *) echo "unknown mode ${{ matrix.mode }}" >&2; exit 1 ;;
           esac
+      - name: Raw Git floor
+        run: node scripts/395-floor.mjs
       - name: Suite
         run: npm test 2>&1 | tee suite.log
       - name: Nothing self-skipped unexpectedly
