@@ -58,7 +58,11 @@ ${body}`);
   // The child is a run of its own, not one of this runner's subtests.
   const childEnv = testEnv({ CAUSET_KIND: "native", ...env });
   delete childEnv.NODE_TEST_CONTEXT;
-  return spawnSync(process.execPath, ["--test", suite], { cwd: root, env: childEnv, encoding: "utf8" });
+  // Keep the fixture's default independent of a timed outer suite.
+  if (!env.CAUSET_KIND_TIMING) delete childEnv.CAUSET_KIND_TIMING;
+  const run = spawnSync(process.execPath, ["--test", suite], { cwd: root, env: childEnv, encoding: "utf8" });
+  if (!env.CAUSET_KIND_TIMING) assert.doesNotMatch(run.stdout, /native-kind timing/);
+  return run;
 }
 
 /**
@@ -198,9 +202,6 @@ test("a repository a test leaves is imported, and N1's commands on the copy answ
     if (phase.git) assert.ok(phase.gitMs > 0);
     if (phase.cst) assert.ok(phase.cstMs > 0);
   }
-  const quiet = child("", { CAUSET_KIND_TIMING: "0" });
-  assert.equal(quiet.status, 0, quiet.stdout + quiet.stderr);
-  assert.doesNotMatch(quiet.stdout, /native-kind timing/);
 });
 
 test("a native copy that answers otherwise than Git fails the test that left the repository", () => {

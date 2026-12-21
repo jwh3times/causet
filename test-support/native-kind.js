@@ -547,9 +547,9 @@ export async function compareCopy(repository, destination, { env, where, width =
     // first await, and retain their job's phase even if another starts.
     const done = timing?.begin(gitArgs[0] === "ls-tree" ? "trees" : "refs");
     const [expected, answered] = await Promise.all([gitAsync(neutral, inGit(gitArgs), env), read(destination, cstArgs, env)]);
-    done?.();
     const answer = translate(expected.stdout.toString("latin1"));
     differs(`git ${gitArgs.join(" ")}`, { status: expected.status, stdout: Buffer.from(answer, "latin1") }, answered);
+    done?.();
   });
   same(["for-each-ref"], ["for-each-ref"], refs);
   same(["rev-parse", "HEAD"], ["rev-parse", "HEAD"], lines);
