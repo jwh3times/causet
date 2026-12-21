@@ -58,7 +58,11 @@ ${body}`);
   // The child is a run of its own, not one of this runner's subtests.
   const childEnv = testEnv({ CAUSET_KIND: "native", ...env });
   delete childEnv.NODE_TEST_CONTEXT;
-  return spawnSync(process.execPath, ["--test", suite], { cwd: root, env: childEnv, encoding: "utf8" });
+  // Keep the fixture's default independent of a timed outer suite.
+  if (!env.CAUSET_KIND_TIMING) delete childEnv.CAUSET_KIND_TIMING;
+  const run = spawnSync(process.execPath, ["--test", suite], { cwd: root, env: childEnv, encoding: "utf8" });
+  if (!env.CAUSET_KIND_TIMING) assert.doesNotMatch(run.stdout, /native-kind timing/);
+  return run;
 }
 
 /**
@@ -173,9 +177,31 @@ process.exitCode = real.status;
 }
 
 test("a repository a test leaves is imported, and N1's commands on the copy answer as Git does", () => {
-  const run = runSuite("plain");
+  const run = runSuite("plain", { CAUSET_KIND_TIMING: "1" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /pass 2/);
+  const reports = [...run.stdout.matchAll(/native-kind timing (\{.*\})/g)];
+  assert.equal(reports.length, 1, run.stdout);
+  const { file, totalMs, phases } = JSON.parse(reports[0][1]);
+  assert.equal(file, "kind.test.mjs");
+  // One import, four ref queries, two distinct tips and one object batch.
+  assert.equal(phases.import.cst, 1);
+  assert.equal(phases.verify.cst, 1);
+  assert.equal(phases.refs.cst, 4);
+  assert.equal(phases.trees.cst, 2);
+  assert.equal(phases.trees.git, 2);
+  assert.equal(phases.objects.git, 2);
+  assert.equal(phases.objects.cst, 1);
+  assert.ok(phases.discovery.git > 0);
+  assert.ok(phases.history.cst > 0);
+  assert.ok(phases.records.git > 0);
+  assert.ok(phases.undo.cst > 0);
+  for (const phase of Object.values(phases)) {
+    assert.ok(totalMs >= phase.ms);
+    assert.ok(phase.ms >= phase.gitMs && phase.ms >= phase.cstMs);
+    if (phase.git) assert.ok(phase.gitMs > 0);
+    if (phase.cst) assert.ok(phase.cstMs > 0);
+  }
 });
 
 test("a native copy that answers otherwise than Git fails the test that left the repository", () => {
