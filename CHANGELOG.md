@@ -9,6 +9,14 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.23] - 2026-12-21
+
+### Added
+
+- **The native-kind suite can report where comparison time goes.** Set `CAUSET_KIND_TIMING=1`
+  alongside `CAUSET_KIND=native` to see elapsed time and direct Git and `cst` process counts
+  by phase for each suite file that runs the comparison hooks. Timing is off by default (#395).
+
 ## [0.36.22] - 2026-12-21
 
 ### Changed
