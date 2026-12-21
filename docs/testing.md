@@ -351,6 +351,17 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
   processes, before `cst cat-file --batch` (#346).
   CI's one-commit checkout makes that clone shallow, so there import refuses
   it, as listed.
+- **Measuring the comparison** (#395). Run `CAUSET_KIND=native CAUSET_KIND_TIMING=1 npm test`
+  to print one line per suite file that loads the hooks. Each line starts
+  with `native-kind timing` followed by a JSON object. The report is off by default.
+  `file` names the suite and `totalMs` measures time in its comparison hooks,
+  excluding the tests themselves. Each entry in `phases` gives elapsed time
+  (`ms`), direct process counts (`git`, `cst`) and time with at least one
+  process of each kind in flight (`gitMs`, `cstMs`). Concurrent calls on the
+  same side count once toward its time. Git and cst can overlap, as can
+  `refs` and `trees` in their shared pool. Use `totalMs` for the file's
+  comparison time. Files also run in parallel, so use the suite duration
+  for the whole run. Timings never gate a test.
 
 The conformance fixtures and the frozen oracle corpora name no native
 command, so they take part only through the repositories their suites make,
