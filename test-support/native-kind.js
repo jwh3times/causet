@@ -80,7 +80,7 @@ function traceGit(row, result) {
 
 function suiteTiming(file) {
   const phases = {};
-  const imports = { phases: {}, unavailable: 0 };
+  const imports = { phases: Object.create(null), unavailable: 0 };
   const prepare = { count: 0, ms: 0, git: 0, cst: 0, gitMs: 0, cstMs: 0 };
   const records = { prepare, gitBacked: {}, native: {} };
   const active = new Map();
@@ -135,6 +135,10 @@ function suiteTiming(file) {
         entries = Object.entries(JSON.parse(fs.readFileSync(file, "utf8")).phases);
       } catch {
         // A refused or interrupted import may leave no complete report.
+        entries = [];
+      }
+      // Validate the entire sample before adding any of its phases.
+      if (!entries.length || entries.some(([, phase]) => !Number.isFinite(phase?.seconds) || phase.seconds < 0)) {
         imports.unavailable++;
         return;
       }
