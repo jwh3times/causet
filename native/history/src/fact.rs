@@ -19,8 +19,7 @@ pub enum Reason {
   Unreadable,
   /// A record import cannot take, and why it could not.
   Untaken(Cause),
-  /// A record that gives a fact an earlier record of the same notes tree
-  /// gave.
+  /// A record that gives a fact an earlier record of the same note gave.
   Repeated,
   /// A disputed copy, under `refs/causet/quarantine/`.
   Disputed,

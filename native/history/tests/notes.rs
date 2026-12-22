@@ -136,8 +136,7 @@ fn a_note_that_is_not_content_gives_no_fact_as_the_git_backed_reader_reads_none(
   // never meet as one fact.
   let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: None }], "sha1", held);
   assert!(facts.is_empty(), "{facts:?}");
-  let notes = [Note { attachment: EXAMPLE_GIT.into(), bytes: None }, Note { attachment: EXAMPLE_GIT.into(), bytes: Some(Vec::new()) }];
-  let facts = facts_of_notes(&notes, "sha1", held);
+  let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(Vec::new()) }], "sha1", held);
   assert_eq!(parked(&facts), vec![(Reason::Unreadable, EXAMPLE_GIT.as_bytes().to_vec(), None, Vec::new())]);
 }
 
@@ -216,6 +215,34 @@ fn a_record_that_repeats_an_earlier_ones_fact_also_gives_a_parked_copy() {
     vec![(Reason::Repeated, EXAMPLE_GIT.as_bytes().to_vec(), Some(b"prov_twice".to_vec()), again.as_bytes().to_vec())]
   );
   assert_eq!(facts.len(), 2);
+}
+
+#[test]
+fn an_attachments_notes_are_combined_as_git_combines_them() {
+  // Each row's parts, in byte order of path, `None` for one that is not
+  // content, and the note Git reads.
+  for (parts, whole) in [
+    (vec![Some("one\n")], Some("one\n")),
+    (vec![None], None),
+    (vec![Some("one\n"), Some("two\n")], Some("one\n\ntwo\n")),
+    (vec![Some("one"), Some("two")], Some("one\n\ntwo")),
+    // One trailing newline is dropped, and no more.
+    (vec![Some("one\n\n"), Some("two")], Some("one\n\n\ntwo")),
+    (vec![Some("\n"), Some("two")], Some("\n\ntwo")),
+    // A part is compared with the whole text so far, not with each part.
+    (vec![Some("one\n"), Some("one\n")], Some("one\n")),
+    (vec![Some("one\n"), Some("two\n"), Some("one\n\ntwo\n")], Some("one\n\ntwo\n")),
+    (vec![Some("one\n"), Some("two\n"), Some("one\n")], Some("one\n\ntwo\n\none\n")),
+    (vec![Some("one\n"), Some("")], Some("one\n")),
+    (vec![Some(""), Some("one\n")], Some("one\n")),
+    (vec![Some(""), Some("")], Some("")),
+    (vec![Some("one\n"), None], Some("one\n")),
+    (vec![None, Some("one\n")], Some("one\n")),
+    (vec![None, Some("")], None),
+  ] {
+    let given = parts.iter().map(|part| part.map(|text| text.as_bytes().to_vec()));
+    assert_eq!(causet_history::notes::combined(given), whole.map(|text| text.as_bytes().to_vec()), "{parts:?}");
+  }
 }
 
 #[test]

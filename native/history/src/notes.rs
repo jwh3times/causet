@@ -1,5 +1,6 @@
 //! How a notes tree's notes become facts (facts.md §5.2), as the Git-backed
-//! reader reads them: a note that is not content gives no fact; a note
+//! reader reads them: the notes one attachment has under several spellings
+//! of its path are one note; a note that is not content gives no fact; a note
 //! that is no readable container is one parked fact; each record is a fact
 //! when import can take it, its object IDs the native IDs of what they name;
 //! a record import cannot take is parked; and a record that repeats an
@@ -28,8 +29,34 @@ pub struct Note {
   pub bytes: Option<Vec<u8>>,
 }
 
+/// The one note Git makes of those one attachment has in a notes tree, under
+/// several spellings of its path (§5.2), as `combine_notes_concatenate` in
+/// its `notes.c` does: each part is a note's bytes, or `None` when it is not
+/// content, in byte order of path. A part that repeats the text so far, or
+/// is empty or no content, adds nothing; any other replaces a text so far
+/// that is empty or no content, and otherwise is appended to it: the text
+/// loses one trailing line feed, if it has one, and two line feeds and the
+/// part follow.
+pub fn combined(parts: impl IntoIterator<Item = Option<Vec<u8>>>) -> Option<Vec<u8>> {
+  let mut parts = parts.into_iter();
+  let mut text = parts.next()?;
+  for part in parts {
+    let Some(part) = part.filter(|part| !part.is_empty()) else { continue };
+    match &mut text {
+      Some(text) if *text == part => {}
+      Some(text) if !text.is_empty() => {
+        text.pop_if(|last| *last == b'\n');
+        text.extend_from_slice(b"\n\n");
+        text.extend_from_slice(&part);
+      }
+      _ => text = Some(part),
+    }
+  }
+  text
+}
+
 /// The facts the notes give, in the order they first give them, each once.
-/// Notes are given in byte order of path, as the tree holds them. `format`
+/// Each attachment has one note, the one `combined` gives. `format`
 /// is the Git algorithm's name the validators judge object IDs in, and
 /// `native` the native ID of the object a Git ID names, when the store holds
 /// one: a commit's or tag's native form where import derived one.

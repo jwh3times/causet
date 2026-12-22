@@ -17,7 +17,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { testEnv } from "../test-support/git-environment.js";
 import { cstCommand, cstPrefix } from "../test-support/cst-command.js";
-import { CASES, history as generatedHistory } from "../test-support/generated-histories.js";
+import { CASES, history as generatedHistory, stream } from "../test-support/generated-histories.js";
 import { TYPES, addContainer, containers, heldBodies, names, readContainer } from "../test-support/native-store.js";
 
 const created = [];
@@ -570,6 +570,131 @@ test("a note path holding no regular file, a tree or a symbolic link, gives no f
     assert.ok(!subjects.some((subject) => subject.endsWith(shown.get(at))), subjects.join("\n"));
   }
 });
+
+/**
+ * A repository of `count` commits whose notes ref names one tree holding
+ * `notes(commits)`, each `[path, text]`, so that one attachment's note may be
+ * held at several spellings of its path, which `git notes` never writes and
+ * Git reads as one note (facts.md §5.2). Its native copy is `native`.
+ */
+function makeSpelledNotes(format, count, notes) {
+  const root = scratch();
+  const repo = path.join(root, "source");
+  fs.mkdirSync(repo);
+  const run = (args, input, env = {}) => {
+    const result = spawnSync("git", ["-c", "core.ignorecase=false", ...args], { cwd: repo, env: testEnv(env), input, maxBuffer: 64 * 1024 * 1024 });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    return result.stdout;
+  };
+  const git = (...args) => run(args).toString().trim();
+  git("init", "-q", "-b", "main", `--object-format=${format}`);
+  git("config", "user.name", "C O Mitter");
+  git("config", "user.email", "committer@example.com");
+  const empty = run(["mktree"], "").toString().trim();
+  const commits = [];
+  for (let k = 0; k < count; k++) {
+    commits.push(git("commit-tree", empty, "-m", `commit ${k}`, ...commits.slice(-1).flatMap((parent) => ["-p", parent])));
+  }
+  git("update-ref", "refs/heads/main", commits.at(-1));
+  const blobs = new Map();
+  const rows = notes(commits).map(([at, text]) => {
+    if (!blobs.has(text)) blobs.set(text, run(["hash-object", "-w", "--stdin"], text).toString().trim());
+    return `100644 ${blobs.get(text)}\t${at}\0`;
+  });
+  const index = { GIT_INDEX_FILE: path.join(root, "notes-index") };
+  run(["update-index", "--add", "-z", "--index-info"], rows.join(""), index);
+  const tree = run(["write-tree"], undefined, index).toString().trim();
+  git("update-ref", "refs/notes/causet", git("commit-tree", tree, "-m", "notes"));
+  const imported = cst(root, ["import", "source", "native"]);
+  assert.equal(imported.status, 0, imported.stderr);
+  return { root, repo, native: path.join(root, "native"), format, git, run };
+}
+
+/** `id` with its first `depth` pairs of digits each a fan-out directory. */
+const fanned = (id, depth) => [...Array.from({ length: depth }, (_, k) => id.slice(2 * k, 2 * k + 2)), id.slice(2 * depth)].join("/");
+
+for (const format of ["sha1", "sha256"]) {
+  test(`one attachment's notes under several spellings of its path are the one note Git combines them into, on the copy as on the original (${format})`, () => {
+    const holding = (id, commit, end = "\n") => JSON.stringify({
+      schema: "causet.note/v1",
+      records: [{
+        schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null,
+        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
+      }],
+    }) + end;
+    // Each case's notes on its commit, in byte order of path, where the `/`
+    // of a fan-out directory sorts before every digit.
+    const cases = [
+      ["a record alone", (at) => [[at, holding("prov_alone", at)]]],
+      ["two texts", (at) => [[fanned(at, 1), "other\n"], [at, "note\n"]]],
+      ["two containers", (at) => [[fanned(at, 1), holding("prov_one", at)], [at, holding("prov_two", at)]]],
+      ["one record in two containers", (at) => [[fanned(at, 1), holding("prov_same", at)], [at, holding("prov_same", at, "\n\n")]]],
+      ["one container twice", (at) => [[fanned(at, 1), holding("prov_twice", at)], [at, holding("prov_twice", at)]]],
+      ["a container, then an empty note", (at) => [[fanned(at, 1), holding("prov_first", at)], [at, ""]]],
+      ["an empty note, then a container", (at) => [[fanned(at, 1), ""], [at, holding("prov_last", at)]]],
+      ["three spellings", (at) => [[fanned(at, 2), "one"], [fanned(at, 1), "two\n"], [at, "three\n"]]],
+    ];
+    const history = makeSpelledNotes(format, cases.length, (commits) => cases.flatMap(([, notes], k) => notes(commits[k])));
+    const translate = translator(history);
+    for (const args of [["metadata", "status", "--json"], ["metadata", "validate", "--json"]]) {
+      const { expected, answered } = bothWithStatus(history, translate, args);
+      assert.deepEqual(JSON.parse(answered), asCopy(JSON.parse(expected), history), args.join(" "));
+    }
+    for (const [k, [name]] of cases.entries()) {
+      const { expected, answered } = both(history, translate, ["provenance", `HEAD~${cases.length - 1 - k}`, "--json"]);
+      assert.deepEqual(JSON.parse(answered), JSON.parse(expected), name);
+    }
+    // What Git combined is no container where two of them met, so only the
+    // records Git leaves whole are read.
+    const read = JSON.parse(cst(history.native, ["receipts", "--json"]).stdout).map((record) => record.id).sort();
+    assert.deepEqual(read, ["prov_alone", "prov_first", "prov_last", "prov_twice"]);
+  });
+
+  test(`a note held under generated spellings of its path has the bytes Git gives it (${format})`, () => {
+    // A fixed sequence, so a failure is the same on every run.
+    const { int: below, pick } = stream("note spellings");
+    const texts = ["", "\n", "\n\n", "one\n", "one", "two\n", "two\n\n", "three", "one\n\ntwo\n"];
+    const cased = (text) => pick([text, text.toUpperCase(), [...text].map((digit) => pick([digit, digit.toUpperCase()])).join("")]);
+    const width = format === "sha1" ? 40 : 64;
+    const held = new Map();
+    for (let k = 0; k < 120; k++) {
+      // Few first bytes, so attachments share fan-out directories. The digit
+      // after them is never 0: Git holds a fan-out directory it has not read
+      // yet under the directory's digits and then zeros, and in a tree with
+      // directories in both cases an ID that goes on with zeros too can make
+      // `git notes` abort (`BUG: notes.c`).
+      const at = pick(["ab", "cd", "1f"]) + pick(["ab", "ef"]) + k.toString(16).padStart(4, "7").repeat(width / 4 - 1);
+      const spelled = new Map();
+      for (let n = 1 + below(5); n > 0; n--) spelled.set(cased(fanned(at, below(3))), pick(texts));
+      held.set(at, spelled);
+    }
+    const counted = (which) => [...held.values()].filter((spelled) => which([...spelled.values()])).length;
+    assert.ok(counted((notes) => notes.length >= 3) > 20, "attachments with three or more notes");
+    assert.ok(counted((notes) => notes.length > 1 && notes.includes("")) > 5, "attachments with an empty note among others");
+    assert.ok(counted((notes) => new Set(notes).size < notes.length) > 5, "attachments with one note twice");
+
+    const history = makeSpelledNotes(format, 1, () => [...held.values()].flatMap((spelled) => [...spelled]));
+    const listed = history.git("notes", "--ref=causet", "list").split("\n").map((line) => line.split(" "));
+    assert.deepEqual(listed.map(([, at]) => at).sort(), [...held.keys()].sort(), "Git reads one note for each attachment");
+    // Each blob as `cat-file --batch` prints it: a header line whose last
+    // word is its size, its bytes, and a line feed.
+    let output = history.run(["cat-file", "--batch"], listed.map(([blob]) => `${blob}\n`).join("")).toString("latin1");
+    const combined = listed.map(([, at]) => {
+      const start = output.indexOf("\n") + 1;
+      const end = start + Number(output.slice(0, start - 1).split(" ").at(-1));
+      const text = output.slice(start, end);
+      output = output.slice(end + 1);
+      return [at, text];
+    });
+    // No text is a container, so each note is one parked fact (facts.md
+    // §3.1): state 01, reason 01, its place, no logical ID, and its bytes.
+    const parked = [...heldBodies(history.native, TYPES.fact).values()].map((body) => {
+      assert.deepEqual([...body.subarray(0, 3), body[3 + width]], [1, 1, width, 0], body.toString("latin1"));
+      return [body.toString("latin1", 3, 3 + width), body.toString("latin1", 4 + width)];
+    });
+    assert.deepEqual(parked.sort(), combined.sort());
+  });
+}
 
 test("a resolution cst wrote is valid on the copy as on the original: its Git record keeps the stage order its signature hashes", async () => {
   // A generated history whose index forces a resolution, as `cst resolve`

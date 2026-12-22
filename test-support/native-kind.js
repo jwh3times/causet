@@ -239,17 +239,6 @@ export const REFUSALS = [
  * 17).
  */
 export const KNOWN_DIFFERENCES = [
-  {
-    file: "notes-session.test.js",
-    test: "duplicate attachments delegate the whole listing to Git's combined blob",
-    problems: [
-      "$.scopes.sharedPortable.notes.targetCount is 1 on the original and 2 on the copy",
-      "$.summary.errors is 2 on the original and 4 on the copy",
-      "$.diagnostics has 2 entries on the original and 4 on the copy",
-    ],
-    issue: 531,
-    reason: "Git combines two spellings of one note's path into one note; import reads two",
-  },
   ...[
     ["batched resolution catalog scans use a bounded number of Git processes as refs grow", 16],
     ["the metadata inventory shares notes discovery and object reads without adding empty-inventory processes", 4],
