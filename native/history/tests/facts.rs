@@ -154,6 +154,21 @@ fn a_parked_fact_of_reason_02_with_no_cause_or_an_unknown_one_is_refused() {
 }
 
 #[test]
+fn a_parked_fact_of_reason_05_holds_an_empty_container_and_belongs_to_the_shared_chain() {
+  let bytes = br#"{"schema":"causet.note/v1","records":[]}"#;
+  let fact = Fact::Parked { reason: Reason::Empty, place: b"ab".to_vec(), id: None, bytes: bytes.to_vec() };
+  let body = fact.encode();
+  assert_eq!(body, [&[0x01, 0x05, 0x02][..], b"ab", &[0x00], &bytes[..]].concat());
+  assert_eq!(Fact::decode(&body).as_ref(), Ok(&fact));
+  assert_eq!(fact.scope(), Scope::Shared);
+  // 05 is the last reason.
+  for reason in 0x06..=0xff {
+    let refused = Fact::decode(&[0x01, reason, 0x00, 0x00]);
+    assert!(refused.as_ref().is_err_and(|why| why.contains("reason")), "{reason:02x}: {refused:?}");
+  }
+}
+
+#[test]
 fn bodies_that_break_the_rules_are_refused() {
   // A state that is no state; a parked fact of reason 00.
   assert!(Fact::decode(&[0x02]).is_err());

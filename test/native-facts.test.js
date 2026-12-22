@@ -573,7 +573,8 @@ test("a note path holding no regular file, a tree or a symbolic link, gives no f
 
 /**
  * A repository of `count` commits whose notes ref names one tree holding
- * `notes(commits)`, each `[path, text]`, so that one attachment's note may be
+ * `notes(commits, write)`, each `[path, text]`, where `write(text)` gives the
+ * ID of the blob holding `text`, so that one attachment's note may be
  * held at several spellings of its path, which `git notes` never writes and
  * Git reads as one note (facts.md §5.2). Its native copy is `native`.
  */
@@ -597,10 +598,11 @@ function makeSpelledNotes(format, count, notes) {
   }
   git("update-ref", "refs/heads/main", commits.at(-1));
   const blobs = new Map();
-  const rows = notes(commits).map(([at, text]) => {
+  const write = (text) => {
     if (!blobs.has(text)) blobs.set(text, run(["hash-object", "-w", "--stdin"], text).toString().trim());
-    return `100644 ${blobs.get(text)}\t${at}\0`;
-  });
+    return blobs.get(text);
+  };
+  const rows = notes(commits, write).map(([at, text]) => `100644 ${write(text)}\t${at}\0`);
   const index = { GIT_INDEX_FILE: path.join(root, "notes-index") };
   run(["update-index", "--add", "-z", "--index-info"], rows.join(""), index);
   const tree = run(["write-tree"], undefined, index).toString().trim();
@@ -693,6 +695,107 @@ for (const format of ["sha1", "sha256"]) {
       return [body.toString("latin1", 3, 3 + width), body.toString("latin1", 4 + width)];
     });
     assert.deepEqual(parked.sort(), combined.sort());
+  });
+}
+
+const EMPTY_CONTAINER = '{"schema":"causet.note/v1","records":[]}';
+
+/** The reasons of the parked facts a store holds, with their places, in order. */
+function parkedAt(store) {
+  return [...heldBodies(store, TYPES.fact).values()].map(factOf).filter((fact) => fact.state === 1).map((fact) => [fact.reason, fact.place]).sort();
+}
+
+for (const format of ["sha1", "sha256"]) {
+  test(`an empty note container is counted and its attachment checked on the copy as on the original (${format})`, () => {
+    const missing = "ab".repeat(format === "sha1" ? 20 : 32);
+    const record = (id, commit) => ({
+      schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null,
+      actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
+    });
+    let blob;
+    const history = makeSpelledNotes(format, 5, (commits, write) => {
+      blob = write(EMPTY_CONTAINER);
+      return [
+        [commits[0], EMPTY_CONTAINER],
+        [commits[1], '{"schema":"vcs-lab.note/v1","records":[]}\n'],
+        [commits[2], '{\n  "records": [],\n  "extra": {"kept": 1.5},\n  "schema": "causet.note/v1"\n}\n'],
+        [commits[3], JSON.stringify({ schema: "causet.note/v1", records: [record("prov_beside", commits[3])] })],
+        [missing, EMPTY_CONTAINER],
+        [blob, EMPTY_CONTAINER],
+        // The original's validators refuse a byte order mark (#563).
+        [commits[4], `\ufeff${EMPTY_CONTAINER}`],
+      ];
+    });
+    const translate = translator(history);
+    for (const args of [["metadata", "status", "--json"], ["metadata", "validate", "--json"], ["metadata", "validate", "--strict", "--json"]]) {
+      const { expected, answered } = bothWithStatus(history, translate, args);
+      const report = JSON.parse(answered);
+      assert.deepEqual(report, asCopy(JSON.parse(expected), history), args.join(" "));
+      assert.equal(report.scopes.sharedPortable.notes.targetCount, 7);
+      assert.equal(report.scopes.sharedPortable.notes.recordCount, 1);
+      const shown = names(history.native, format);
+      assert.deepEqual(
+        report.diagnostics.filter((item) => item.code === "missing-attachment").map((item) => [item.code, item.subject]).sort(),
+        [["missing-attachment", missing], ["missing-attachment", shown.get(blob)]].sort(),
+        "only the attachments that are no commit are reported",
+      );
+    }
+    for (const args of [["provenance", "--all", "--json"], ["receipts", "--json"]]) {
+      const { expected, answered } = both(history, translate, args);
+      assert.deepEqual(JSON.parse(answered), JSON.parse(expected), args.join(" "));
+    }
+  });
+
+  test(`a note emptied or filled since the last import, and provenance declared beside an empty container, leave the copy counting what the original counts (${format})`, () => {
+    const history = makeHistory(format);
+    const agree = (when) => {
+      const { expected, answered } = bothWithStatus(history, translator(history), ["metadata", "validate", "--json"]);
+      assert.deepEqual(JSON.parse(answered), asCopy(JSON.parse(expected), history), when);
+      return JSON.parse(answered).scopes.sharedPortable.notes;
+    };
+    const head = history.git("rev-parse", "HEAD");
+    const before = agree("before");
+    noteAndImport(history, head, EMPTY_CONTAINER);
+    assert.equal(agree("an empty container").targetCount, before.targetCount + 1);
+    assert.deepEqual(parkedAt(history.native), [[5, head]]);
+    const filled = JSON.stringify({
+      schema: "causet.note/v1",
+      records: [{
+        schema: "causet.provenance/v1", type: "provenance", id: "prov_filled", commit: head, changeId: null,
+        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
+      }],
+    });
+    noteAndImport(history, head, filled);
+    assert.equal(agree("filled since").recordCount, before.recordCount + 1);
+    noteAndImport(history, head, EMPTY_CONTAINER);
+    assert.equal(agree("emptied again").recordCount, before.recordCount);
+
+    // A commit only a ref that is no name keeps has no native commit, and the
+    // original finds it.
+    const kept = history.git("commit-tree", "HEAD^{tree}", "-m", "kept");
+    history.git("update-ref", "refs/keep/one", kept);
+    noteAndImport(history, kept, EMPTY_CONTAINER);
+    assert.equal(agree("on a commit only refs/keep holds").targetCount, before.targetCount + 2);
+
+    // A declaration on each side joins the empty container on its commit, and
+    // an import after it keeps the copy's. Its ID and time are its own.
+    const declared = cst(history.native, ["provenance", "declare", "HEAD", "--authored-by", "A U Thor <author@example.com>", "--actor", "C O Mitter"]);
+    assert.equal(declared.status, 0, declared.stderr);
+    const own = (cwd, env) => {
+      const answered = cst(cwd, ["metadata", "validate", "--json"], env);
+      assert.equal(answered.status, 0, answered.stderr + answered.stdout);
+      const { summary, diagnostics, scopes: { sharedPortable: { notes: { records, ...counts } } } } = JSON.parse(answered.stdout);
+      return { summary, diagnostics, counts, records: records.length };
+    };
+    const copy = own(history.native, OPT_IN);
+    const again = cst(history.root, ["import", "source", "native"]);
+    assert.equal(again.status, 0, again.stderr);
+    assert.deepEqual(own(history.native, OPT_IN), copy, "an import after the declaration");
+    history.original("provenance", "declare", "HEAD", "--authored-by", "A U Thor <author@example.com>");
+    assert.deepEqual(copy, own(history.repo, {}));
+    assert.equal(copy.counts.targetCount, before.targetCount + 2);
+    const checked = cst(history.native, ["fsck"]);
+    assert.equal(checked.status, 0, checked.stderr);
   });
 }
 

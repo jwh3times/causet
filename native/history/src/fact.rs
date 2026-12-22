@@ -23,6 +23,8 @@ pub enum Reason {
   Repeated,
   /// A disputed copy, under `refs/causet/quarantine/`.
   Disputed,
+  /// A readable note container that holds no record.
+  Empty,
 }
 
 /// Why import could not take a record (§3.3): the first of its checks the
@@ -68,6 +70,7 @@ impl Reason {
       Reason::Untaken(_) => 0x02,
       Reason::Repeated => 0x03,
       Reason::Disputed => 0x04,
+      Reason::Empty => 0x05,
     }
   }
 
@@ -82,6 +85,7 @@ impl Reason {
       }
       0x03 => Reason::Repeated,
       0x04 => Reason::Disputed,
+      0x05 => Reason::Empty,
       code => return Err(format!("a parked fact has the reason {code:02x}, which is not one")),
     })
   }

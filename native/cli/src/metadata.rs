@@ -463,6 +463,7 @@ fn parked_because(reason: Reason) -> &'static str {
     }
     Reason::Repeated => "reason 03, a repeated copy",
     Reason::Disputed => "reason 04, a disputed copy",
+    Reason::Empty => "reason 05, a note container with no record",
   }
 }
 

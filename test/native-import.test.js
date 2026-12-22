@@ -578,6 +578,58 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
+for (const format of ["sha1", "sha256"]) {
+  test(`an empty note container is a fact its notes commit's entry adds and a later one retires, and both import checks hold (${format})`, () => {
+    const root = scratch();
+    const { git, commit, blob } = makeRepository(root, format);
+    const main = commit([["a.txt", "a\n"]], "one");
+    git(["update-ref", "refs/heads/main", main]);
+    const missing = "ab".repeat(main.length / 2);
+    const empty = '{"schema":"causet.note/v1","records":[]}\n';
+    const filled = `${JSON.stringify({
+      schema: "causet.note/v1",
+      records: [{
+        schema: "causet.provenance/v1", type: "provenance", id: "prov_filled", commit: main, changeId: null,
+        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
+      }],
+    })}\n`;
+    const note = (held, ...parents) => {
+      const tree = git(["mktree"], held.map(([at, text]) => `100644 blob ${blob(text)}\t${at}\n`).join("")).toString().trim();
+      const made = git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();
+      git(["update-ref", "refs/notes/causet", made]);
+      return made;
+    };
+    const first = note([[main, empty], [missing, empty]]);
+    imports(root, "source", "native");
+    const native = path.join(root, "native");
+    const before = storeState(native, format);
+    const second = note([[main, filled]], first);
+    note([[main, empty]], second);
+    imports(root, "source", "native");
+    imports(root, "source", "full");
+    imports(root, "source", "again");
+    const full = path.join(root, "full");
+
+    // The body of each empty container's fact (facts.md §3.1): state 01,
+    // reason 05, its place, no logical ID, and the note's bytes.
+    const texts = new Map([...heldBodies(full, TYPES.fact)].map(([id, body]) => [id, body.toString("latin1")]));
+    const at = (place) => `\x01\x05${String.fromCharCode(place.length)}${place}\x00${empty}`;
+    const facts = (ids) => ids.map((id) => texts.get(id)).sort();
+    const entries = [...heldBodies(full, TYPES.factLogEntry)].map(([id, body]) => ({ id, ...decodeFactLogEntry(body) }));
+    const one = entries.find((entry) => entry.parents.length === 0);
+    const two = entries.find((entry) => entry.parents.includes(one.id));
+    const three = entries.find((entry) => entry.parents.includes(two.id));
+    assert.deepEqual(facts(one.adds), [at(main), at(missing)].sort());
+    assert.deepEqual(two.retires, one.adds);
+    assert.equal(two.adds.length, 1);
+    assert.match(texts.get(two.adds[0]), /"id":"prov_filled"/);
+    assert.deepEqual(facts(three.adds), [at(main)]);
+    assert.deepEqual(three.retires, two.adds);
+    sameStores(full, path.join(root, "again"), "two fresh imports");
+    sameAsFull({ before, incremental: native, full, format });
+  });
+}
+
 test("an import into a native repository is refused while another is adding to it, or for a history of another algorithm, and changes nothing", () => {
   const { root } = makeHistory();
   imports(root, "source", "native");

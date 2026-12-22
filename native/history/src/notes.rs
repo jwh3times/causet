@@ -1,11 +1,11 @@
 //! How a notes tree's notes become facts (facts.md §5.2), as the Git-backed
 //! reader reads them: the notes one attachment has under several spellings
 //! of its path are one note; a note that is not content gives no fact; a note
-//! that is no readable container is one parked fact; each record is a fact
-//! when import can take it, its object IDs the native IDs of what they name;
-//! a record import cannot take is parked; and a record that repeats an
-//! earlier one's fact is parked again as a copy, so its logical ID stays
-//! conflicted.
+//! that is no readable container, or one that holds no record, is one parked
+//! fact; each record is a fact when import can take it, its object IDs the
+//! native IDs of what they name; a record import cannot take is parked; and
+//! a record that repeats an earlier one's fact is parked again as a copy, so
+//! its logical ID stays conflicted.
 
 use crate::action::{ActionActor, Time};
 use crate::commit::{claimed, last_line, split};
@@ -84,6 +84,12 @@ pub fn facts_of_notes(
       give(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes: bytes.to_vec() });
       continue;
     };
+    // No record holds an empty container's place, so a parked fact does: the
+    // Git-backed reader counts the note and checks its attachment (§5.2, 4).
+    if records.is_empty() {
+      give(Fact::Parked { reason: Reason::Empty, place, id: None, bytes: bytes.to_vec() });
+      continue;
+    }
     for (record, text) in records {
       let id = member_text(&record, "id").map(String::into_bytes);
       let parked = match fact_of_record(&record, &note.attachment, format, &mut native) {
