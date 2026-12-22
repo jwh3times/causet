@@ -136,8 +136,7 @@ fn a_note_that_is_not_content_gives_no_fact_as_the_git_backed_reader_reads_none(
   // never meet as one fact.
   let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: None }], "sha1", held);
   assert!(facts.is_empty(), "{facts:?}");
-  let notes = [Note { attachment: EXAMPLE_GIT.into(), bytes: None }, Note { attachment: EXAMPLE_GIT.into(), bytes: Some(Vec::new()) }];
-  let facts = facts_of_notes(&notes, "sha1", held);
+  let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(Vec::new()) }], "sha1", held);
   assert_eq!(parked(&facts), vec![(Reason::Unreadable, EXAMPLE_GIT.as_bytes().to_vec(), None, Vec::new())]);
 }
 

@@ -17,7 +17,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { testEnv } from "../test-support/git-environment.js";
 import { cstCommand, cstPrefix } from "../test-support/cst-command.js";
-import { CASES, history as generatedHistory } from "../test-support/generated-histories.js";
+import { CASES, history as generatedHistory, stream } from "../test-support/generated-histories.js";
 import { TYPES, addContainer, containers, heldBodies, names, readContainer } from "../test-support/native-store.js";
 
 const created = [];
@@ -607,7 +607,7 @@ function makeSpelledNotes(format, count, notes) {
   git("update-ref", "refs/notes/causet", git("commit-tree", tree, "-m", "notes"));
   const imported = cst(root, ["import", "source", "native"]);
   assert.equal(imported.status, 0, imported.stderr);
-  return { root, repo, native: path.join(root, "native"), format, git, run, commits };
+  return { root, repo, native: path.join(root, "native"), format, git, run };
 }
 
 /** `id` with its first `depth` pairs of digits each a fan-out directory. */
@@ -652,20 +652,17 @@ for (const format of ["sha1", "sha256"]) {
 
   test(`a note held under generated spellings of its path has the bytes Git gives it (${format})`, () => {
     // A fixed sequence, so a failure is the same on every run.
-    let state = 531;
-    const below = (limit) => {
-      state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-      return (state >>> 8) % limit;
-    };
-    const pick = (items) => items[below(items.length)];
+    const { int: below, pick } = stream("note spellings");
     const texts = ["", "\n", "\n\n", "one\n", "one", "two\n", "two\n\n", "three", "one\n\ntwo\n"];
     const cased = (text) => pick([text, text.toUpperCase(), [...text].map((digit) => pick([digit, digit.toUpperCase()])).join("")]);
     const width = format === "sha1" ? 40 : 64;
     const held = new Map();
     for (let k = 0; k < 120; k++) {
-      // Few first bytes, so attachments share fan-out directories. No zeros
-      // after them: Git pads a directory's key with zeros, and one that meets
-      // IDs going on alike makes `git notes` abort (`BUG: notes.c`).
+      // Few first bytes, so attachments share fan-out directories. The digit
+      // after them is never 0: Git holds a fan-out directory it has not read
+      // yet under the directory's digits and then zeros, and in a tree with
+      // directories in both cases an ID that goes on with zeros too can make
+      // `git notes` abort (`BUG: notes.c`).
       const at = pick(["ab", "cd", "1f"]) + pick(["ab", "ef"]) + k.toString(16).padStart(4, "7").repeat(width / 4 - 1);
       const spelled = new Map();
       for (let n = 1 + below(5); n > 0; n--) spelled.set(cased(fanned(at, below(3))), pick(texts));

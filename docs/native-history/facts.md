@@ -293,7 +293,7 @@ conflicted:
 
 These are the Git-backed reader's rules, `record-id-conflict` and
 `parked-record-conflict`, restated over facts. A parked fact of reason `03`
-keeps a record that a notes tree holds twice conflicted, as the Git-backed
+keeps a record that one note holds twice conflicted, as the Git-backed
 reader counts every copy, though both give one fact.
 
 **Dispositions** name records by their **Git digest**: the SHA-256 of the
@@ -435,14 +435,16 @@ store holds.
 An attachment has **one note** in a tree. `git notes` writes one path for
 it, but a tree may spell its ID at several, flat and fanned out or in both
 cases, and Git combines what they hold as it loads the tree (#531). Import
-combines them alike, from that tree alone, in byte order of path. It starts
-from the first, and each later one in turn:
+combines them alike, from that tree alone, in byte order of path. That is
+the order of every tree Git writes; in a tree whose entries are stored out of
+it, Git goes by the stored order, and import still by path. It starts from
+the first, and each later one in turn:
 
 - adds nothing when it is empty, is not content, or is byte for byte the text
   so far;
 - replaces a text so far that is empty or not content;
-- otherwise follows the text so far, which first loses one trailing line feed
-  if it has one, after two line feeds.
+- otherwise is appended: the text so far loses one trailing line feed, if it
+  has one, and then two line feeds and the later one's bytes follow.
 
 So two containers that differ are together one note that is not a readable
 container, and no record in them is read. Each note gives facts:

@@ -34,7 +34,9 @@ pub struct Note {
 /// its `notes.c` does: each part is a note's bytes, or `None` when it is not
 /// content, in byte order of path. A part that repeats the text so far, or
 /// is empty or no content, adds nothing; any other replaces a text so far
-/// that is empty or no content, and otherwise follows it after an empty line.
+/// that is empty or no content, and otherwise is appended to it: the text
+/// loses one trailing line feed, if it has one, and two line feeds and the
+/// part follow.
 pub fn combined(parts: impl IntoIterator<Item = Option<Vec<u8>>>) -> Option<Vec<u8>> {
   let mut parts = parts.into_iter();
   let mut text = parts.next()?;
