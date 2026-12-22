@@ -1,0 +1,29 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxzan1q32543e249edd2",
+      "mode": "compact",
+      "sourceRef": "fix/533-empty-note-containers",
+      "sourceHead": "77fa6f5c19d6b1fb1cf03440bddb4b23780f0278",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "fbe11062350f3abcf7aa2538f84b6ef45be0dbb6",
+      "landingCommit": "c84412e9fafb6a126d929dc55b99083df7455c3d",
+      "base": "fbe11062350f3abcf7aa2538f84b6ef45be0dbb6",
+      "absorbedCommits": [
+        "00eba52853ca0b3cd3b9571d396b9c967f0134a6",
+        "77cc6b6ca6d1763973a16bf39835f8550f6f7171",
+        "77fa6f5c19d6b1fb1cf03440bddb4b23780f0278"
+      ],
+      "absorbedChanges": [
+        "ch_0mxz43e9fcd4d345d6479",
+        "ch_0mxz53zdjef43df77c73a",
+        "ch_0mxz6ga8w92b42d3d65dc"
+      ],
+      "resultTree": "3de1b6a3ef2b16827ab5c6f5ef36bfe41ce82a83",
+      "createdAt": "2026-12-22T22:46:54.952Z"
+    }
+  ]
+}
