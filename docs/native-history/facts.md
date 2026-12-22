@@ -408,7 +408,7 @@ Import builds the shared chain from the notes history (ADR-0047, decision 8).
   adds the facts the tree gives that are not current at its parents, and
   retires those current there that the tree does not give. So the facts
   current at each entry are exactly what the Git-backed reader would read
-  at that commit.
+  at that commit, but for a tree stored out of Git's order (§5.2).
 - **Its actor** comes from the notes commit's committer line, as
   [commits.md §5.2](commits.md#52-deriving-a-native-commit) derives an
   author's actor: no kind, and no actor when that is empty or there is no
