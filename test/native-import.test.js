@@ -335,6 +335,15 @@ test("an import that finds nothing new adds no container, and one that finds onl
   assert.equal(head, names(native, "sha1").get(two));
 });
 
+/** A note's text: a container holding one provenance record of `commit`, carried from `carriedFrom` when it names any. */
+const holding = (id, commit, carriedFrom = []) => `${JSON.stringify({
+  schema: "causet.note/v1",
+  records: [{
+    schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null, actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }],
+    origin: carriedFrom.length > 0 ? "carried" : "declared", carriedFrom, createdAt: "2005-04-07T22:13:13.000Z",
+  }],
+})}\n`;
+
 /** Runs a command in `cwd` as the Git-backed original's user does, without the native opt-in. */
 function originalIn(cwd) {
   return (command, args, input) => {
@@ -533,14 +542,7 @@ for (const format of ["sha1", "sha256"]) {
     const kept = commit([["b.txt", "b\n"]], "kept");
     git(["update-ref", "refs/heads/main", main]);
     git(["update-ref", "refs/keep/one", kept]);
-    const holding = (id, carriedFrom) => `${JSON.stringify({
-      schema: "causet.note/v1",
-      records: [{
-        schema: "causet.provenance/v1", type: "provenance", id, commit: main, changeId: null, actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }],
-        origin: carriedFrom.length > 0 ? "carried" : "declared", carriedFrom, createdAt: "2005-04-07T22:13:13.000Z",
-      }],
-    })}\n`;
-    const [carried, alone] = [holding("prov_carried", [kept]), holding("prov_alone", [])];
+    const [carried, alone] = [holding("prov_carried", main, [kept]), holding("prov_alone", main)];
     const tree = (rows) => git(["mktree"], rows.map((row) => `${row}\n`).join("")).toString().trim();
     const note = (tree, ...parents) => git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();
     const flat = (text) => `100644 blob ${blob(text)}\t${main}`;
@@ -586,13 +588,7 @@ for (const format of ["sha1", "sha256"]) {
     git(["update-ref", "refs/heads/main", main]);
     const missing = "ab".repeat(main.length / 2);
     const empty = '{"schema":"causet.note/v1","records":[]}\n';
-    const filled = `${JSON.stringify({
-      schema: "causet.note/v1",
-      records: [{
-        schema: "causet.provenance/v1", type: "provenance", id: "prov_filled", commit: main, changeId: null,
-        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
-      }],
-    })}\n`;
+    const filled = holding("prov_filled", main);
     const note = (held, ...parents) => {
       const tree = git(["mktree"], held.map(([at, text]) => `100644 blob ${blob(text)}\t${at}\n`).join("")).toString().trim();
       const made = git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();

@@ -573,10 +573,10 @@ test("a note path holding no regular file, a tree or a symbolic link, gives no f
 
 /**
  * A repository of `count` commits whose notes ref names one tree holding
- * `notes(commits, write)`, each `[path, text]`, where `write(text)` gives the
- * ID of the blob holding `text`, so that one attachment's note may be
- * held at several spellings of its path, which `git notes` never writes and
- * Git reads as one note (facts.md §5.2). Its native copy is `native`.
+ * `notes(commits, write)`, each `[path, text]`, so that one attachment's note
+ * may be held at several spellings of its path, which `git notes` never writes
+ * and Git reads as one note (facts.md §5.2). `write(text)` gives the ID of the
+ * blob holding `text`. The repository's native copy is `native`.
  */
 function makeSpelledNotes(format, count, notes) {
   const root = scratch();
@@ -615,15 +615,24 @@ function makeSpelledNotes(format, count, notes) {
 /** `id` with its first `depth` pairs of digits each a fan-out directory. */
 const fanned = (id, depth) => [...Array.from({ length: depth }, (_, k) => id.slice(2 * k, 2 * k + 2)), id.slice(2 * depth)].join("/");
 
+const EMPTY_CONTAINER = '{"schema":"causet.note/v1","records":[]}';
+
+/** A note's text: a container holding one provenance record of `commit`. */
+const holding = (id, commit, end = "\n") => JSON.stringify({
+  schema: "causet.note/v1",
+  records: [{
+    schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null,
+    actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
+  }],
+}) + end;
+
+/** The reasons of the parked facts a store holds, with their places, in order. */
+function parkedAt(store) {
+  return [...heldBodies(store, TYPES.fact).values()].map(factOf).filter((fact) => fact.state === 1).map((fact) => [fact.reason, fact.place]).sort();
+}
+
 for (const format of ["sha1", "sha256"]) {
   test(`one attachment's notes under several spellings of its path are the one note Git combines them into, on the copy as on the original (${format})`, () => {
-    const holding = (id, commit, end = "\n") => JSON.stringify({
-      schema: "causet.note/v1",
-      records: [{
-        schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null,
-        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
-      }],
-    }) + end;
     // Each case's notes on its commit, in byte order of path, where the `/`
     // of a fan-out directory sorts before every digit.
     const cases = [
@@ -635,6 +644,9 @@ for (const format of ["sha1", "sha256"]) {
       ["a container, then an empty note", (at) => [[fanned(at, 1), holding("prov_first", at)], [at, ""]]],
       ["an empty note, then a container", (at) => [[fanned(at, 1), ""], [at, holding("prov_last", at)]]],
       ["three spellings", (at) => [[fanned(at, 2), "one"], [fanned(at, 1), "two\n"], [at, "three\n"]]],
+      ["one empty container twice", (at) => [[fanned(at, 1), EMPTY_CONTAINER], [at, EMPTY_CONTAINER]]],
+      ["an empty note, then an empty container", (at) => [[fanned(at, 1), ""], [at, EMPTY_CONTAINER]]],
+      ["an empty container, then a record's", (at) => [[fanned(at, 1), EMPTY_CONTAINER], [at, holding("prov_after", at)]]],
     ];
     const history = makeSpelledNotes(format, cases.length, (commits) => cases.flatMap(([, notes], k) => notes(commits[k])));
     const translate = translator(history);
@@ -650,6 +662,19 @@ for (const format of ["sha1", "sha256"]) {
     // records Git leaves whole are read.
     const read = JSON.parse(cst(history.native, ["receipts", "--json"]).stdout).map((record) => record.id).sort();
     assert.deepEqual(read, ["prov_alone", "prov_first", "prov_last", "prov_twice"]);
+    // The reason each case's note is parked for, if it is: 01 where Git's note
+    // is no container, and 05 where it is an empty one.
+    const reasons = new Map(parkedAt(history.native).map(([reason, place]) => [place, reason]));
+    const parked = cases.map(([name], k) => [name, reasons.get(history.git("rev-parse", `HEAD~${cases.length - 1 - k}`))]);
+    assert.deepEqual(parked.filter(([, reason]) => reason !== undefined), [
+      ["two texts", 1],
+      ["two containers", 1],
+      ["one record in two containers", 1],
+      ["three spellings", 1],
+      ["one empty container twice", 5],
+      ["an empty note, then an empty container", 5],
+      ["an empty container, then a record's", 1],
+    ]);
   });
 
   test(`a note held under generated spellings of its path has the bytes Git gives it (${format})`, () => {
@@ -698,20 +723,9 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
-const EMPTY_CONTAINER = '{"schema":"causet.note/v1","records":[]}';
-
-/** The reasons of the parked facts a store holds, with their places, in order. */
-function parkedAt(store) {
-  return [...heldBodies(store, TYPES.fact).values()].map(factOf).filter((fact) => fact.state === 1).map((fact) => [fact.reason, fact.place]).sort();
-}
-
 for (const format of ["sha1", "sha256"]) {
   test(`an empty note container is counted and its attachment checked on the copy as on the original (${format})`, () => {
     const missing = "ab".repeat(format === "sha1" ? 20 : 32);
-    const record = (id, commit) => ({
-      schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null,
-      actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
-    });
     let blob;
     const history = makeSpelledNotes(format, 5, (commits, write) => {
       blob = write(EMPTY_CONTAINER);
@@ -719,7 +733,7 @@ for (const format of ["sha1", "sha256"]) {
         [commits[0], EMPTY_CONTAINER],
         [commits[1], '{"schema":"vcs-lab.note/v1","records":[]}\n'],
         [commits[2], '{\n  "records": [],\n  "extra": {"kept": 1.5},\n  "schema": "causet.note/v1"\n}\n'],
-        [commits[3], JSON.stringify({ schema: "causet.note/v1", records: [record("prov_beside", commits[3])] })],
+        [commits[3], holding("prov_beside", commits[3])],
         [missing, EMPTY_CONTAINER],
         [blob, EMPTY_CONTAINER],
         // The original's validators refuse a byte order mark (#563).
@@ -735,8 +749,8 @@ for (const format of ["sha1", "sha256"]) {
       assert.equal(report.scopes.sharedPortable.notes.recordCount, 1);
       const shown = names(history.native, format);
       assert.deepEqual(
-        report.diagnostics.filter((item) => item.code === "missing-attachment").map((item) => [item.code, item.subject]).sort(),
-        [["missing-attachment", missing], ["missing-attachment", shown.get(blob)]].sort(),
+        report.diagnostics.filter((item) => item.code === "missing-attachment").map((item) => item.subject).sort(),
+        [missing, shown.get(blob)].sort(),
         "only the attachments that are no commit are reported",
       );
     }
@@ -758,14 +772,7 @@ for (const format of ["sha1", "sha256"]) {
     noteAndImport(history, head, EMPTY_CONTAINER);
     assert.equal(agree("an empty container").targetCount, before.targetCount + 1);
     assert.deepEqual(parkedAt(history.native), [[5, head]]);
-    const filled = JSON.stringify({
-      schema: "causet.note/v1",
-      records: [{
-        schema: "causet.provenance/v1", type: "provenance", id: "prov_filled", commit: head, changeId: null,
-        actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], origin: "declared", carriedFrom: [], createdAt: "2005-04-07T22:13:13.000Z",
-      }],
-    });
-    noteAndImport(history, head, filled);
+    noteAndImport(history, head, holding("prov_filled", head));
     assert.equal(agree("filled since").recordCount, before.recordCount + 1);
     noteAndImport(history, head, EMPTY_CONTAINER);
     assert.equal(agree("emptied again").recordCount, before.recordCount);

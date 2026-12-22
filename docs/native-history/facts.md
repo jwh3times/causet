@@ -86,9 +86,9 @@ state 01:
 A fact of state `00` is a record of one of
 [`native/model`'s record families](../schemas/compatibility.md) with
 native IDs where Git IDs stand in Git. A **parked fact**, of state `01`, is
-what import could not take as a record, a note that holds none, or a disputed
-copy. It is kept for the bridge, and no reader uses it as a record (ADR-0047,
-decision 8).
+what import could not take as a record, or a disputed copy (ADR-0047,
+decision 8), or a note that holds no record (§5.2, 4). It is kept for the
+bridge, and no reader uses it as a record.
 
 ### 3.2 The record
 
@@ -540,11 +540,11 @@ Git-backed report with the same validators, over the same records:
   reasons `01`–`03` as their bytes at their place, so a note or record the
   original reports is reported alike. A parked fact of reason `05` is an
   empty container on its attachment, which is counted and checked as any
-  note's is. There is one container for each attachment, so where a fact
-  recorded natively (§4.4) is attached to the same object, the empty one adds
-  no second, as the Git-backed command writes the record into that note. It
-  raises no `parked-fact` warning, since it holds no record a reader could
-  use. A parked fact of reason `02` or `03`
+  note's is. Where that object has a record too, as when one is recorded
+  natively (§4.4), the empty container is not counted beside the record's, as
+  the Git-backed command writes the record into that note. It raises no
+  `parked-fact` warning, since it holds no record a reader could use. A
+  parked fact of reason `02` or `03`
   that the validators accept, such as a record holding a fraction, is
   reported unused with a `parked-fact` warning naming its reason, since no
   reader uses it (§3.3). Beside its `attachment`, the warning carries the
