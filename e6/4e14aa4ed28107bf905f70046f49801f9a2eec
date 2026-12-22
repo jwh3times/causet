@@ -1,0 +1,29 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0mxyxr0cb925ac3d8af61",
+      "mode": "compact",
+      "sourceRef": "fix/531-combine-note-spellings",
+      "sourceHead": "3217742efe7877c23305164bb56166b0e5516c48",
+      "sourceSubject": "docs: add the changelog fragment for #531",
+      "targetBefore": "3133dacc8db9f638e252c77821368c4af962583c",
+      "landingCommit": "e64e14aa4ed28107bf905f70046f49801f9a2eec",
+      "base": "3133dacc8db9f638e252c77821368c4af962583c",
+      "absorbedCommits": [
+        "e55fc6f9f2be77578f942476d9b1e2730d435afb",
+        "aad892b35bb55e74712eda48126421188434e362",
+        "3217742efe7877c23305164bb56166b0e5516c48"
+      ],
+      "absorbedChanges": [
+        "ch_0mxy8arxc58afd47f9c2e",
+        "ch_0mxyp4n2za9871f0de198",
+        "ch_0mxyqdn6x9f629329aab2"
+      ],
+      "resultTree": "8015382d2c29f88660be167e7f4f53ed26be5abb",
+      "createdAt": "2026-12-22T16:46:04.723Z"
+    }
+  ]
+}
