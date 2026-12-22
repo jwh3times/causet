@@ -1,6 +1,7 @@
 //! Facts (facts.md §3): a thin binary envelope around one of cst's records
 //! in canonical JSON, with native IDs where Git IDs stand in Git, or a
-//! parked fact, what import could not take as a record, kept for the bridge.
+//! parked fact, kept for the bridge: what import could not take as a record,
+//! a disputed copy, or a note that holds no record.
 
 use crate::action::{ActionActor, present};
 use causet_store::StoreError;
@@ -23,6 +24,8 @@ pub enum Reason {
   Repeated,
   /// A disputed copy, under `refs/causet/quarantine/`.
   Disputed,
+  /// A readable note container that holds no record.
+  Empty,
 }
 
 /// Why import could not take a record (§3.3): the first of its checks the
@@ -68,6 +71,7 @@ impl Reason {
       Reason::Untaken(_) => 0x02,
       Reason::Repeated => 0x03,
       Reason::Disputed => 0x04,
+      Reason::Empty => 0x05,
     }
   }
 
@@ -82,6 +86,7 @@ impl Reason {
       }
       0x03 => Reason::Repeated,
       0x04 => Reason::Disputed,
+      0x05 => Reason::Empty,
       code => return Err(format!("a parked fact has the reason {code:02x}, which is not one")),
     })
   }
@@ -110,7 +115,7 @@ pub enum Fact {
     /// The record in canonical JSON, UTF-8, with no line feed after it.
     record: Vec<u8>,
   },
-  /// State `01`: a parked fact, which no reader uses.
+  /// State `01`: a parked fact, which no reader uses as a record.
   Parked {
     reason: Reason,
     /// Where the original held it (§3.3).

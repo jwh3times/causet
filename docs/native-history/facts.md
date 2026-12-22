@@ -86,8 +86,9 @@ state 01:
 A fact of state `00` is a record of one of
 [`native/model`'s record families](../schemas/compatibility.md) with
 native IDs where Git IDs stand in Git. A **parked fact**, of state `01`, is
-what import could not take as a record, or a disputed copy. It is kept for
-the bridge, and no reader uses it (ADR-0047, decision 8).
+what import could not take as a record, or a disputed copy (ADR-0047,
+decision 8), or a note that holds no record (§5.2, 4). It is kept for the
+bridge, and no reader uses it as a record.
 
 ### 3.2 The record
 
@@ -138,8 +139,9 @@ fact; import parks it (§3.3).
 | `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, or naming an object the store does not hold | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `03` | a repeated copy: a record that gives a fact an earlier record of the same note gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
+| `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 
-`00` and `05`–`ff` are corrupt. The attachment's Git ID is the note's path
+`00` and `06`–`ff` are corrupt. The attachment's Git ID is the note's path
 with its fan-out removed, in lowercase hex. A record's JSON text is the bytes
 of its element of the container's `records` array, from its first byte to
 its last. A parked fact is never translated, names nothing, and has no
@@ -173,7 +175,7 @@ the fact (§4):
 
 | Facts | Chain |
 | --- | --- |
-| records of the note-record families, and parked facts of reasons `01`–`03` | **shared**: exchanged with other clones from N5 on |
+| records of the note-record families, and parked facts of reasons `01`–`03` and `05` | **shared**: exchanged with other clones from N5 on |
 | dispositions (`causet.disposition/v1`), and parked facts of reason `04` | **local**: the clone's own, never exchanged |
 
 No other family is a fact in N2. The worktree-private journals and forecasts
@@ -461,6 +463,10 @@ container, and no record in them is read. Each note gives facts:
    the same text or not, also gives a parked fact of reason `03`, so its
    logical ID stays conflicted. A fact names its attachment, so no record of
    another note in the tree can give it.
+4. **A readable container whose `records` array is empty** is one parked fact
+   of reason `05`, whether or not the store holds its attachment. No record
+   stands for the note, and the Git-backed reader counts it and checks its
+   attachment all the same (#533).
 
 A record that is valid by its schema but not by the checks across records,
 such as a resolution whose ref is missing, is still a fact: the reader's
@@ -532,7 +538,13 @@ Git-backed report with the same validators, over the same records:
 - **The records** are the shared chain's current facts, each as its Git
   record (§6) in a note container on its attachment, and its parked facts of
   reasons `01`–`03` as their bytes at their place, so a note or record the
-  original reports is reported alike. A parked fact of reason `02` or `03`
+  original reports is reported alike. A parked fact of reason `05` is an
+  empty container on its attachment, which is counted and checked as any
+  note's is. Where that object has a record too, as when one is recorded
+  natively (§4.4), the empty container is not counted beside the record's, as
+  the Git-backed command writes the record into that note. It raises no
+  `parked-fact` warning, since it holds no record a reader could use. A
+  parked fact of reason `02` or `03`
   that the validators accept, such as a record holding a fraction, is
   reported unused with a `parked-fact` warning naming its reason, since no
   reader uses it (§3.3). Beside its `attachment`, the warning carries the

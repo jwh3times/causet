@@ -530,7 +530,8 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     - an incoming copy whose record ID names other content, parked under
       `refs/causet/quarantine/<lineage>/<record id>`, and a dispute settled
       by a disposition, keeping the local record or replacing it;
-    - what import parks (facts.md §3.3): notes that are empty, not JSON, or
+    - what import parks for reasons 01 to 03 (facts.md §3.3): notes whose
+      blob is empty, not JSON, or
       JSON that is not a container (reason 01), and a note that is a tree,
       which gives no fact (§5.2); a record of a
       version no build knows, one its schema refuses, and receipts whose

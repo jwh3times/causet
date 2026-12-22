@@ -1,7 +1,7 @@
 //! How a notes tree's notes become facts (facts.md §5.2): each record a fact
 //! when import can take it, with its object IDs translated to native ones,
-//! and a parked fact for a note it cannot read, a record it cannot take, and
-//! a repeated copy.
+//! and a parked fact for a note it cannot read, a container with no record, a
+//! record it cannot take, and a repeated copy.
 
 use causet_history::fact::{Cause, Fact, Reason};
 use causet_history::notes::{Note, facts_of_notes};
@@ -126,6 +126,29 @@ fn a_note_import_cannot_read_is_one_parked_fact_holding_it_whole() {
     assert_eq!(parked(&facts), vec![(Reason::Unreadable, place.clone(), None, bytes.to_vec())], "{}", String::from_utf8_lossy(bytes));
     assert_eq!(facts.len(), 1);
   }
+}
+
+#[test]
+fn a_container_with_no_record_is_one_parked_fact_holding_the_note_whole() {
+  let place = EXAMPLE_GIT.as_bytes().to_vec();
+  for bytes in [
+    &br#"{"schema":"causet.note/v1","records":[]}"#[..],
+    b" {\"schema\":\"vcs-lab.note/v1\",\"records\":[ ]}\n",
+    br#"{"records":[],"extra":{"kept":1.5},"schema":"causet.note/v1"}"#,
+  ] {
+    let note = |attachment: &str| Note { attachment: attachment.into(), bytes: Some(bytes.to_vec()) };
+    let facts = facts_of_notes(&[note(EXAMPLE_GIT)], "sha1", held);
+    assert_eq!(parked(&facts), vec![(Reason::Empty, place.clone(), None, bytes.to_vec())], "{}", String::from_utf8_lossy(bytes));
+    assert_eq!(facts.len(), 1);
+    // An attachment the store does not hold gives the same fact at its own
+    // place: the reader checks it, not import.
+    let unheld = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(parked(&facts_of_notes(&[note(unheld)], "sha1", held)), vec![(Reason::Empty, unheld.as_bytes().to_vec(), None, bytes.to_vec())]);
+  }
+  // A container with a record gives that record's fact alone.
+  let one = container(&provenance("prov_x", EXAMPLE_GIT));
+  let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(one) }], "sha1", held);
+  assert_eq!((facts.len(), parked(&facts)), (1, vec![]));
 }
 
 #[test]

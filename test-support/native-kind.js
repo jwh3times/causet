@@ -282,26 +282,6 @@ export const KNOWN_DIFFERENCES = [
     issue: 532,
     reason: "the test deletes the retention ref, so the resolution's objects are loose objects no ref reaches, and import parks its record as missing-object",
   },
-  {
-    file: "rust-engine.test.js",
-    test: "(outside any test)",
-    problems: ["$.scopes.sharedPortable.notes.targetCount is 2 on the original and 1 on the copy"],
-    issue: 533,
-    reason: "the engine corpus's history holds an empty note container, which gives no fact",
-  },
-  {
-    file: "integration.test.js",
-    test: "missing note attachments remain errors with retention fetch recovery",
-    problems: [
-      "the original exits 1, the copy 0",
-      "$.scopes.sharedPortable.notes.targetCount is 1 on the original and 0 on the copy",
-      "$.summary.valid is false on the original and true on the copy",
-      "$.summary.errors is 1 on the original and 0 on the copy",
-      "$.diagnostics has 1 entries on the original and 0 on the copy: [{\"code\":\"missing-attachment\"",
-    ],
-    issue: 533,
-    reason: "an empty note container on a missing commit gives no fact, so its attachment is never checked",
-  },
 ];
 
 /**

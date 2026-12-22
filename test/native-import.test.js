@@ -335,6 +335,15 @@ test("an import that finds nothing new adds no container, and one that finds onl
   assert.equal(head, names(native, "sha1").get(two));
 });
 
+/** A note's text: a container holding one provenance record of `commit`, carried from `carriedFrom` when it names any. */
+const holding = (id, commit, carriedFrom = []) => `${JSON.stringify({
+  schema: "causet.note/v1",
+  records: [{
+    schema: "causet.provenance/v1", type: "provenance", id, commit, changeId: null, actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }],
+    origin: carriedFrom.length > 0 ? "carried" : "declared", carriedFrom, createdAt: "2005-04-07T22:13:13.000Z",
+  }],
+})}\n`;
+
 /** Runs a command in `cwd` as the Git-backed original's user does, without the native opt-in. */
 function originalIn(cwd) {
   return (command, args, input) => {
@@ -533,14 +542,7 @@ for (const format of ["sha1", "sha256"]) {
     const kept = commit([["b.txt", "b\n"]], "kept");
     git(["update-ref", "refs/heads/main", main]);
     git(["update-ref", "refs/keep/one", kept]);
-    const holding = (id, carriedFrom) => `${JSON.stringify({
-      schema: "causet.note/v1",
-      records: [{
-        schema: "causet.provenance/v1", type: "provenance", id, commit: main, changeId: null, actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }],
-        origin: carriedFrom.length > 0 ? "carried" : "declared", carriedFrom, createdAt: "2005-04-07T22:13:13.000Z",
-      }],
-    })}\n`;
-    const [carried, alone] = [holding("prov_carried", [kept]), holding("prov_alone", [])];
+    const [carried, alone] = [holding("prov_carried", main, [kept]), holding("prov_alone", main)];
     const tree = (rows) => git(["mktree"], rows.map((row) => `${row}\n`).join("")).toString().trim();
     const note = (tree, ...parents) => git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();
     const flat = (text) => `100644 blob ${blob(text)}\t${main}`;
@@ -573,6 +575,52 @@ for (const format of ["sha1", "sha256"]) {
     assert.deepEqual(entries[1].retires, entries[0].adds);
     assert.equal(entries[1].adds.length, 1);
     assert.match(texts.get(entries[1].adds[0]), /"id":"prov_alone"/);
+    sameStores(full, path.join(root, "again"), "two fresh imports");
+    sameAsFull({ before, incremental: native, full, format });
+  });
+}
+
+for (const format of ["sha1", "sha256"]) {
+  test(`an empty note container is a fact its notes commit's entry adds and a later one retires, and both import checks hold (${format})`, () => {
+    const root = scratch();
+    const { git, commit, blob } = makeRepository(root, format);
+    const main = commit([["a.txt", "a\n"]], "one");
+    git(["update-ref", "refs/heads/main", main]);
+    const missing = "ab".repeat(main.length / 2);
+    const empty = '{"schema":"causet.note/v1","records":[]}\n';
+    const filled = holding("prov_filled", main);
+    const note = (held, ...parents) => {
+      const tree = git(["mktree"], held.map(([at, text]) => `100644 blob ${blob(text)}\t${at}\n`).join("")).toString().trim();
+      const made = git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();
+      git(["update-ref", "refs/notes/causet", made]);
+      return made;
+    };
+    const first = note([[main, empty], [missing, empty]]);
+    imports(root, "source", "native");
+    const native = path.join(root, "native");
+    const before = storeState(native, format);
+    const second = note([[main, filled]], first);
+    note([[main, empty]], second);
+    imports(root, "source", "native");
+    imports(root, "source", "full");
+    imports(root, "source", "again");
+    const full = path.join(root, "full");
+
+    // The body of each empty container's fact (facts.md §3.1): state 01,
+    // reason 05, its place, no logical ID, and the note's bytes.
+    const texts = new Map([...heldBodies(full, TYPES.fact)].map(([id, body]) => [id, body.toString("latin1")]));
+    const at = (place) => `\x01\x05${String.fromCharCode(place.length)}${place}\x00${empty}`;
+    const facts = (ids) => ids.map((id) => texts.get(id)).sort();
+    const entries = [...heldBodies(full, TYPES.factLogEntry)].map(([id, body]) => ({ id, ...decodeFactLogEntry(body) }));
+    const one = entries.find((entry) => entry.parents.length === 0);
+    const two = entries.find((entry) => entry.parents.includes(one.id));
+    const three = entries.find((entry) => entry.parents.includes(two.id));
+    assert.deepEqual(facts(one.adds), [at(main), at(missing)].sort());
+    assert.deepEqual(two.retires, one.adds);
+    assert.equal(two.adds.length, 1);
+    assert.match(texts.get(two.adds[0]), /"id":"prov_filled"/);
+    assert.deepEqual(facts(three.adds), [at(main)]);
+    assert.deepEqual(three.retires, two.adds);
     sameStores(full, path.join(root, "again"), "two fresh imports");
     sameAsFull({ before, incremental: native, full, format });
   });

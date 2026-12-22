@@ -146,9 +146,12 @@ impl<'a> NativeInventory<'a> {
 
   /// The shared chain's current facts as note containers (facts.md §6): one
   /// for each attachment, holding its records' Git records and its parked
-  /// records' bytes, and one for each note import could not read.
+  /// records' bytes, one for each note import could not read, and an empty
+  /// container as its note held it, where its attachment has no record: a
+  /// fact recorded natively since joins that note, as it would in Git.
   fn read_shared(&mut self) -> GitResult<()> {
     let mut records: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut empty: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (id, fact) in current(self.repository, Scope::Shared)? {
       match fact {
         Fact::Record { subject: Some(subject), record, .. } => {
@@ -161,6 +164,9 @@ impl<'a> NativeInventory<'a> {
         Fact::Parked { reason: Reason::Unreadable, place, bytes, .. } => {
           self.containers.push(Container { target: lossy(&place), id: id.hex(), bytes: Some(bytes) });
         }
+        Fact::Parked { reason: Reason::Empty, place, bytes, .. } => {
+          empty.insert(lossy(&place), bytes);
+        }
         Fact::Parked { reason, place, bytes, .. } => {
           let place = lossy(&place);
           if let Ok(raw) = json::parse(&lossy(&bytes)) {
@@ -168,6 +174,11 @@ impl<'a> NativeInventory<'a> {
           }
           records.entry(place).or_default().push(lossy(&bytes));
         }
+      }
+    }
+    for (attachment, bytes) in empty {
+      if !records.contains_key(&attachment) {
+        self.containers.push(Container { id: attachment.clone(), target: attachment, bytes: Some(bytes) });
       }
     }
     for (attachment, texts) in records {
