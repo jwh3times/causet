@@ -523,6 +523,59 @@ for (const format of ["sha1", "sha256"]) {
     assert.equal(names(path.join(root, "full"), format).get(gone), gitNames.get(gone),
       "a full import that reaches it by a name gives the same native commit");
   });
+
+  test(`each notes commit's entry gives the notes Git combines at that commit alone, a record only an unreadable one holds names no root, and both import checks hold (${format})`, () => {
+    const root = scratch();
+    const { git, commit, blob } = makeRepository(root, format);
+    const main = commit([["a.txt", "a\n"]], "one");
+    // A commit only a ref that is no name keeps, so only a record could
+    // make it a root (commits.md §5.1).
+    const kept = commit([["b.txt", "b\n"]], "kept");
+    git(["update-ref", "refs/heads/main", main]);
+    git(["update-ref", "refs/keep/one", kept]);
+    const holding = (id, carriedFrom) => `${JSON.stringify({
+      schema: "causet.note/v1",
+      records: [{
+        schema: "causet.provenance/v1", type: "provenance", id, commit: main, changeId: null, actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }],
+        origin: carriedFrom.length > 0 ? "carried" : "declared", carriedFrom, createdAt: "2005-04-07T22:13:13.000Z",
+      }],
+    })}\n`;
+    const [carried, alone] = [holding("prov_carried", [kept]), holding("prov_alone", [])];
+    const tree = (rows) => git(["mktree"], rows.map((row) => `${row}\n`).join("")).toString().trim();
+    const note = (tree, ...parents) => git(["commit-tree", tree, "-m", "notes", ...parents.flatMap((parent) => ["-p", parent])]).toString().trim();
+    const flat = (text) => `100644 blob ${blob(text)}\t${main}`;
+    const fanned = tree([`100644 blob ${blob(carried)}\t${main.slice(2)}`]);
+    // The first commit holds two containers under two spellings; the second
+    // keeps one of them, which was read at the first only in what Git made
+    // of both.
+    const first = note(tree([flat(alone), `040000 tree ${fanned}\t${main.slice(0, 2)}`]));
+    git(["update-ref", "refs/notes/causet", first]);
+    const combined = git(["notes", "--ref=causet", "show", main]).toString();
+    assert.equal(combined, `${carried}\n${alone}`, "Git joins the two notes");
+    imports(root, "source", "native");
+    const native = path.join(root, "native");
+    const facts = (store) => new Map([...heldBodies(store, TYPES.fact)].map(([id, body]) => [id, body.toString("latin1")]));
+    assert.deepEqual([...facts(native).values()].map((body) => body.slice(4 + main.length)), [combined]);
+    const preserved = aliases(native, format).get(kept);
+    assert.ok(preserved, "the store holds the kept commit");
+    assert.ok(![...nativeCommits(native).values()].some((each) => each.preserved === preserved), "no record import can take names the kept commit");
+
+    const before = storeState(native, format);
+    git(["update-ref", "refs/notes/causet", note(tree([flat(alone)]), first)]);
+    imports(root, "source", "native");
+    imports(root, "source", "full");
+    imports(root, "source", "again");
+    const full = path.join(root, "full");
+    const entries = [...heldBodies(full, TYPES.factLogEntry).values()].map(decodeFactLogEntry).sort((a, b) => a.parents.length - b.parents.length);
+    assert.equal(entries.length, 2);
+    const texts = facts(full);
+    assert.deepEqual(entries[0].adds.map((id) => texts.get(id).slice(4 + main.length)), [combined]);
+    assert.deepEqual(entries[1].retires, entries[0].adds);
+    assert.equal(entries[1].adds.length, 1);
+    assert.match(texts.get(entries[1].adds[0]), /"id":"prov_alone"/);
+    sameStores(full, path.join(root, "again"), "two fresh imports");
+    sameAsFull({ before, incremental: native, full, format });
+  });
 }
 
 test("an import into a native repository is refused while another is adding to it, or for a history of another algorithm, and changes nothing", () => {

@@ -134,9 +134,9 @@ fact; import parks it (§3.3).
 
 | Reason | What it holds | `place` | `id` | The bytes |
 | --- | --- | --- | --- | --- |
-| `01` | a note import cannot read: over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole |
+| `01` | a note import cannot read: over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 | `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, or naming an object the store does not hold | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
-| `03` | a repeated copy: a record that gives a fact an earlier record of the same notes tree gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
+| `03` | a repeated copy: a record that gives a fact an earlier record of the same note gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
 
 `00` and `05`–`ff` are corrupt. The attachment's Git ID is the note's path
@@ -430,7 +430,22 @@ regular file is a note: a tree, a symbolic link or a commit at a note's path
 gives no fact, since Git's `notes.c` reads none of them as a note and the
 Git-backed reader reports nothing for one, so the copy reports what the
 original reports (#428). The entry itself stays in the notes commits the
-store holds. Each note gives facts:
+store holds.
+
+An attachment has **one note** in a tree. `git notes` writes one path for
+it, but a tree may spell its ID at several, flat and fanned out or in both
+cases, and Git combines what they hold as it loads the tree (#531). Import
+combines them alike, from that tree alone, in byte order of path. It starts
+from the first, and each later one in turn:
+
+- adds nothing when it is empty, is not content, or is byte for byte the text
+  so far;
+- replaces a text so far that is empty or not content;
+- otherwise follows the text so far, which first loses one trailing line feed
+  if it has one, after two line feeds.
+
+So two containers that differ are together one note that is not a readable
+container, and no record in them is read. Each note gives facts:
 
 1. **A note that is not a readable container** is one parked fact of reason
    `01`.
@@ -440,10 +455,10 @@ store holds. Each note gives facts:
    canonical profile, and every object ID it holds, and its attachment,
    naming an object the store holds. Otherwise it is a parked fact of reason
    `02`, whose cause is the first of those checks it fails (§3.3).
-3. **A record that gives a fact an earlier record of the tree gave,** in
+3. **A record that gives a fact an earlier record of the note gave,** in
    the same text or not, also gives a parked fact of reason `03`, so its
-   logical ID stays conflicted. Notes are read in byte order of path, and a
-   note's records in order.
+   logical ID stays conflicted. A fact names its attachment, so no record of
+   another note in the tree can give it.
 
 A record that is valid by its schema but not by the checks across records,
 such as a resolution whose ref is missing, is still a fact: the reader's

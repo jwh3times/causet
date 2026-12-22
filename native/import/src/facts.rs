@@ -18,7 +18,7 @@ use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
 use causet_history::fact::Fact;
 use causet_history::fact_log::{Entry, Scope, State, read_entry};
 use causet_history::local::{disposition_roots, dispositions, disputed, local_entry};
-use causet_history::notes::{Note, facts_of_notes, notes_commit_action, roots_of_notes};
+use causet_history::notes::{Note, combined, facts_of_notes, notes_commit_action, roots_of_notes};
 use causet_store::id::{NativeId, Type};
 use causet_store::objects::GitKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -59,19 +59,21 @@ impl LocalSources {
   }
 }
 
-/// One note of a notes tree: the Git ID of what it is attached to, in
-/// lowercase hex, and the Git ID of what the note is.
+/// One attachment's note in a notes tree: the Git ID of what it is attached
+/// to, in lowercase hex, and the Git ID of what is at each path that spells
+/// it, in byte order of path. Git combines them into one note (§5.2), and
+/// most often there is one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct NoteAt {
   attachment: String,
-  blob: String,
+  blobs: Vec<String>,
 }
 
 /// One commit of the notes history.
 pub(crate) struct NotesCommit {
   id: String,
   parents: Vec<String>,
-  /// Its notes, in byte order of path.
+  /// Its notes, one for each attachment.
   notes: Vec<NoteAt>,
   payload: Vec<u8>,
 }
@@ -102,10 +104,10 @@ impl NotesHistory {
       .collect()
   }
 
-  /// The blobs this import reads that a note is: their bytes are kept as
-  /// they are stored.
+  /// The blobs this import reads that a note is made of: their bytes are
+  /// kept as they are stored.
   pub(crate) fn blobs(&self) -> HashSet<String> {
-    self.distinct().into_iter().map(|note| note.blob).collect()
+    self.distinct().into_iter().flat_map(|note| note.blobs).collect()
   }
 }
 
@@ -180,14 +182,15 @@ impl Importer<'_> {
     Ok((parents, kept.payload))
   }
 
-  /// A notes commit's notes, in byte order of path (§5.2): each regular file
-  /// of its tree, through fan-out directories, whose path spells a whole Git
-  /// ID in either case. A tree, a symbolic link or a commit at such a path
-  /// is no note, as Git's `notes.c` reads none (#428).
+  /// A notes commit's notes, one for each attachment (§5.2): each regular
+  /// file of its tree, through fan-out directories, whose path spells a whole
+  /// Git ID in either case, with the others that spell the same one (#531).
+  /// A tree, a symbolic link or a commit at such a path is no note, as Git's
+  /// `notes.c` reads none (#428).
   fn notes_of(&self, commit: &str, payload: &[u8]) -> GitResult<Vec<NoteAt>> {
     let tree = crate::built_on(self.algorithm, GitKind::Commit, payload).ok_or_else(|| self.lost(commit))?;
     let width = self.algorithm.length() * 2;
-    let mut notes: Vec<(Vec<u8>, String, String)> = Vec::new();
+    let mut files: Vec<(Vec<u8>, String, String)> = Vec::new();
     let mut pending: Vec<(String, Vec<u8>, Vec<u8>)> = vec![(tree, Vec::new(), Vec::new())];
     while let Some((tree, path, name)) = pending.pop() {
       for (entry, mode, id) in self.entries(&tree).ok_or_else(|| self.lost(&tree))? {
@@ -199,15 +202,32 @@ impl Importer<'_> {
           pending.push((id, entry_path, spelled));
         } else if file && spelled.len() == width && spelled.iter().all(u8::is_ascii_hexdigit) {
           let attachment = String::from_utf8_lossy(&spelled).to_ascii_lowercase();
-          notes.push((entry_path, attachment, id));
+          files.push((entry_path, attachment, id));
         }
       }
     }
-    notes.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(notes.into_iter().map(|(_, attachment, blob)| NoteAt { attachment, blob }).collect())
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut notes: Vec<NoteAt> = Vec::with_capacity(files.len());
+    let mut places: HashMap<String, usize> = HashMap::with_capacity(files.len());
+    for (_, attachment, blob) in files {
+      match places.get(&attachment) {
+        Some(&place) => notes[place].blobs.push(blob),
+        None => {
+          places.insert(attachment.clone(), notes.len());
+          notes.push(NoteAt { attachment, blobs: vec![blob] });
+        }
+      }
+    }
+    Ok(notes)
   }
 
-  /// A note's bytes: as this import read them, or as the store held them,
+  /// An attachment's note, as Git reads it (§5.2).
+  fn read_note(&self, note: &NoteAt) -> GitResult<Note> {
+    let parts = note.blobs.iter().map(|blob| self.note_bytes(blob)).collect::<GitResult<Vec<_>>>()?;
+    Ok(Note { attachment: note.attachment.clone(), bytes: combined(parts) })
+  }
+
+  /// A blob's bytes: as this import read them, or as the store held them,
   /// or `None` when it is no blob.
   fn note_bytes(&self, blob: &str) -> GitResult<Option<Vec<u8>>> {
     if let Some(bytes) = self.note_blobs.get(blob) {
@@ -232,10 +252,7 @@ impl Importer<'_> {
 
   /// The commits the records import can take name (§5.5).
   pub(crate) fn fact_roots(&self, history: &NotesHistory) -> GitResult<Vec<String>> {
-    let mut notes = Vec::new();
-    for note in history.distinct() {
-      notes.push(Note { bytes: self.note_bytes(&note.blob)?, attachment: note.attachment });
-    }
+    let notes = history.distinct().iter().map(|note| self.read_note(note)).collect::<GitResult<Vec<_>>>()?;
     Ok(roots_of_notes(&notes, self.algorithm.name(), |id| self.reads_or_holds(id)))
   }
 
@@ -322,33 +339,14 @@ impl Importer<'_> {
   /// the facts current at it and every entry the chain holds.
   pub(crate) fn fact_log(&mut self, history: &NotesHistory) -> GitResult<Option<NotesChain>> {
     let format = self.algorithm.name();
-    // The facts of each group of a tree's notes that share an attachment,
-    // derived once: they depend on those notes alone, since a record's fact
-    // names its attachment, so only a record of another note on the same
-    // object can repeat it (§5.2, 3). A group is most often one note.
-    let mut by_group: HashMap<Vec<NoteAt>, Vec<Fact>> = HashMap::new();
-    let groups_of = |commit: &NotesCommit| -> Vec<Vec<NoteAt>> {
-      let mut groups: Vec<Vec<NoteAt>> = Vec::new();
-      for note in &commit.notes {
-        match groups.iter_mut().find(|group| group[0].attachment == note.attachment) {
-          Some(group) => group.push(note.clone()),
-          None => groups.push(vec![note.clone()]),
-        }
-      }
-      groups
-    };
-    for commit in &history.commits {
-      for group in groups_of(commit) {
-        if by_group.contains_key(&group) {
-          continue;
-        }
-        let mut notes = Vec::with_capacity(group.len());
-        for note in &group {
-          notes.push(Note { attachment: note.attachment.clone(), bytes: self.note_bytes(&note.blob)? });
-        }
-        let facts = facts_of_notes(&notes, format, |id| self.fact_name(id));
-        by_group.insert(group, facts);
-      }
+    // The facts of each distinct note, derived once: they depend on that note
+    // alone, since a record's fact names its attachment, so only a record of
+    // the same note can repeat it (§5.2, 3).
+    let mut by_note: HashMap<NoteAt, Vec<Fact>> = HashMap::new();
+    for at in history.distinct() {
+      let note = self.read_note(&at)?;
+      let facts = facts_of_notes(&[note], format, |id| self.fact_name(id));
+      by_note.insert(at, facts);
     }
     let mut children: HashMap<&str, usize> = HashMap::new();
     for commit in &history.commits {
@@ -366,8 +364,8 @@ impl Importer<'_> {
     for commit in &history.commits {
       let joined = State::join(commit.parents.iter().filter_map(|parent| states.get(parent)));
       let mut given: HashMap<NativeId, &Fact> = HashMap::new();
-      for group in groups_of(commit) {
-        for fact in &by_group[&group] {
+      for note in &commit.notes {
+        for fact in &by_note[note] {
           given.entry(fact.id()).or_insert(fact);
         }
       }
