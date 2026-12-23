@@ -1,7 +1,8 @@
 //! Facts (facts.md §3): a thin binary envelope around one of cst's records
-//! in canonical JSON, with native IDs where Git IDs stand in Git, or a
-//! parked fact, kept for the bridge: what import could not take as a record,
-//! a disputed copy, or a note that holds no record.
+//! in canonical JSON, with the native ID of each object the store holds
+//! where its Git ID stands in Git, or a parked fact, kept for the bridge:
+//! what import could not take as a record, a disputed copy, or a note that
+//! holds no record.
 
 use crate::action::{ActionActor, present};
 use causet_store::StoreError;
@@ -38,8 +39,9 @@ pub enum Cause {
   /// Outside the canonical profile: a fraction, a number beyond 2^53 − 1,
   /// or negative zero.
   NonCanonical = 2,
-  /// Its attachment, or an object one of its object IDs names, is one the
-  /// store does not hold.
+  /// Its attachment, or an object it requires (§3.2), is one the store does
+  /// not hold; or the ID of an object the store does not hold spells a native
+  /// ID in the fact's names.
   MissingObject = 3,
 }
 
@@ -109,8 +111,9 @@ pub enum Fact {
     actor: Option<ActionActor>,
     /// The native form of the object whose note held the record.
     subject: Option<NativeId>,
-    /// Every object the record names, and the subject, each once, in byte
-    /// order.
+    /// Every native ID the record holds at an object-ID member, and the
+    /// subject, each once, in byte order. An object ID there that this leaves
+    /// out is a Git ID import kept (§3.2).
     names: Vec<NativeId>,
     /// The record in canonical JSON, UTF-8, with no line feed after it.
     record: Vec<u8>,

@@ -23,6 +23,7 @@ use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
 use causet_engine::types::{ObjectRecord, RefEntry};
 use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::Scope;
+use causet_history::notes::native_id_in;
 use causet_import::store_error;
 use causet_model::canonical::record_digest;
 use causet_model::js::{get, locale_compare};
@@ -154,9 +155,9 @@ impl<'a> NativeInventory<'a> {
     let mut empty: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (id, fact) in current(self.repository, Scope::Shared)? {
       match fact {
-        Fact::Record { subject: Some(subject), record, .. } => {
+        Fact::Record { subject: Some(subject), record, names, .. } => {
           let attachment = self.repository.git_id(&subject)?;
-          let git = self.git_record(&record)?;
+          let git = self.git_record(&record, &names)?;
           records.entry(attachment).or_default().push(json::stringify(&git));
         }
         // A record no note held is not in a note container.
@@ -196,7 +197,7 @@ impl<'a> NativeInventory<'a> {
         Fact::Parked { reason: Reason::Disputed, place, id: record, bytes } => {
           self.disputes.push(Dispute { place: lossy(&place), record: lossy(&record.unwrap_or_default()), fact: id, bytes });
         }
-        Fact::Record { record, .. } => self.dispositions.push(self.git_record(&record)?),
+        Fact::Record { record, names, .. } => self.dispositions.push(self.git_record(&record, &names)?),
         Fact::Parked { .. } => {}
       }
     }
@@ -211,10 +212,10 @@ impl<'a> NativeInventory<'a> {
     Ok(())
   }
 
-  /// A fact's record as its Git record (facts.md §6): each object ID the
-  /// Git ID of what it names, and a resolution's stages in the order cst
-  /// writes them.
-  fn git_record(&self, record: &[u8]) -> GitResult<Value> {
+  /// A fact's record as its Git record (facts.md §6): each native ID, which
+  /// the fact's `names` list, the Git ID of what it names, a Git ID import
+  /// kept as it is, and a resolution's stages in the order cst writes them.
+  fn git_record(&self, record: &[u8], names: &[NativeId]) -> GitResult<Value> {
     let value = json::parse(&lossy(record))
       .map_err(|why| crate::native_repository::corrupt(format!("a fact's record is not JSON: {why}")))?;
     let schema = match get(Some(&value), "schema") {
@@ -222,24 +223,24 @@ impl<'a> NativeInventory<'a> {
       _ => String::new(),
     };
     let fields: HashSet<&str> = object_id_fields(&schema).iter().copied().collect();
-    Ok(in_writer_order(self.to_git(&value, "", &fields)?))
+    Ok(in_writer_order(self.to_git(&value, "", &fields, names)?))
   }
 
-  fn to_git(&self, value: &Value, path: &str, fields: &HashSet<&str>) -> GitResult<Value> {
+  fn to_git(&self, value: &Value, path: &str, fields: &HashSet<&str>, names: &[NativeId]) -> GitResult<Value> {
     Ok(match value {
       Value::String(units) if fields.contains(path) => {
-        let shown = json::lossy(units);
-        let native = NativeId::from_hex(&shown)
-          .ok_or_else(|| crate::native_repository::corrupt(format!("a fact names {shown}, which is no native ID")))?;
-        string(&self.repository.git_id(&native)?)
+        match native_id_in(&json::lossy(units), names) {
+          Some(native) => string(&self.repository.git_id(&native)?),
+          None => value.clone(),
+        }
       }
-      Value::Array(items) => Value::Array(items.iter().map(|item| self.to_git(item, path, fields)).collect::<GitResult<_>>()?),
+      Value::Array(items) => Value::Array(items.iter().map(|item| self.to_git(item, path, fields, names)).collect::<GitResult<_>>()?),
       Value::Object(object) => {
         let mut copy = Object::new();
         for key in object.keys() {
           let name = json::lossy(key);
           let child = if path.is_empty() { name } else { format!("{path}.{name}") };
-          copy.insert(key.clone(), self.to_git(object.get_units(key).expect("a key it lists"), &child, fields)?);
+          copy.insert(key.clone(), self.to_git(object.get_units(key).expect("a key it lists"), &child, fields, names)?);
         }
         Value::Object(copy)
       }

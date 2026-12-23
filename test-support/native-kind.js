@@ -238,51 +238,7 @@ export const REFUSALS = [
  * fixed. N2 cannot exit while any difference is listed (ADR-0047 decision
  * 17).
  */
-export const KNOWN_DIFFERENCES = [
-  ...[
-    ["batched resolution catalog scans use a bounded number of Git processes as refs grow", 16],
-    ["the metadata inventory shares notes discovery and object reads without adding empty-inventory processes", 4],
-  ].map(([test, count]) => ({
-    file: "integration.test.js",
-    test,
-    problems: [
-      "the original exits 0, the copy 1",
-      `$.scopes.sharedPortable.notes.acceptedCount is ${count} on the original and 0 on the copy`,
-      `$.scopes.sharedPortable.notes.quarantinedCount is 0 on the original and ${count} on the copy`,
-      ".valid is true on the original and false on the copy",
-      "].diagnostics has 0 entries on the original and 1 on the copy: [] against [\"missing-referenced-object\"]",
-      `$.scopes.sharedPortable.resolutions.acceptedRefCount is ${count} on the original and 0 on the copy`,
-      `$.summary.errors is 0 on the original and ${count * 3} on the copy`,
-      `$.summary.acceptedPortableRecords is ${count} on the original and 0 on the copy`,
-      `$.summary.quarantinedPortableRecords is 0 on the original and ${count} on the copy`,
-      `$.diagnostics has 0 entries on the original and ${count * 3} on the copy: [] against [{"code":"missing-referenced-object"`,
-    ],
-    issue: 532,
-    reason: "the resolutions' stage blobs are loose objects no ref reaches, which the original finds and import does not carry",
-  })),
-  {
-    file: "retention.test.js",
-    test: "a resolution, its note, and object retention publish together across hard exits",
-    problems: [
-      "the original exits 0, the copy 1",
-      "$.scopes.sharedPortable.resolutions.acceptedRefCount is 1 on the original and 0 on the copy",
-      "$.summary.valid is true on the original and false on the copy",
-      "$.summary.errors is 0 on the original and 1 on the copy",
-      "$.diagnostics has 0 entries on the original and 2 on the copy: [] against [{\"code\":\"missing-resolution-record\"",
-      // The resolution record is parked as missing-object, which the
-      // comparison no longer puts back (#536).
-      "$.scopes.sharedPortable.notes.acceptedCount is 1 on the original and 0 on the copy",
-      "$.scopes.sharedPortable.notes.quarantinedCount is 0 on the original and 1 on the copy",
-      "$.scopes.sharedPortable.notes.records[0].valid is true on the original and false on the copy",
-      "$.scopes.sharedPortable.notes.records[0].diagnostics has 0 entries on the original and 1 on the copy: [] against [\"parked-fact\"]",
-      "$.summary.warnings is 0 on the original and 1 on the copy",
-      "$.summary.acceptedPortableRecords is 1 on the original and 0 on the copy",
-      "$.summary.quarantinedPortableRecords is 0 on the original and 1 on the copy",
-    ],
-    issue: 532,
-    reason: "the test deletes the retention ref, so the resolution's objects are loose objects no ref reaches, and import parks its record as missing-object",
-  },
-];
+export const KNOWN_DIFFERENCES = [];
 
 /**
  * `KNOWN_DIFFERENCES`, or, for the mode's own tests, the list

@@ -275,9 +275,11 @@ Remove-Item Env:CAUSET_KIND -ErrorAction SilentlyContinue
       outside the canonical profile (`02` with cause `non-canonical`, which
       the generator makes on purpose), is put back as the original reports
       it: a `parked-fact` warning of any other reason or cause, or of none,
-      is a difference. A `missing-object` one means the store lacks an
-      object Git holds, an import bug: it is filed and listed in
-      `KNOWN_DIFFERENCES` against its issue, never added to the put-back;
+      is a difference. A `missing-object` one is an import bug, unless an
+      object ID of it spells a native ID
+      ([facts.md §3.3](native-history/facts.md#33-parked-facts)): the bug
+      is filed and listed in `KNOWN_DIFFERENCES` against its issue, never
+      added to the put-back;
     - a disputed copy whose ref names empty content is a missing parked blob
       on the copy, where the original finds a malformed record (§5.6);
     - `receipts` and `provenance` list, in any order, the original's records

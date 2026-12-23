@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -270,23 +271,42 @@ test("recording a fact changes no native commit's ID, and the next import adds i
   assert.deepEqual(JSON.parse(answered), JSON.parse(expected));
 });
 
+/** A native ID as a fact's binary fields hold it: its algorithm, then one byte repeated. */
+const binaryId = (byte) => Buffer.concat([Buffer.from([0x01]), Buffer.alloc(32, byte)]);
+
+/**
+ * The body of a fact of state 00 with no actor and no subject (facts.md
+ * §3.1), whose `names` are these IDs and whose record is this text.
+ */
+const recordFact = (schema, names, record) => Buffer.concat([
+  Buffer.from([0x00, schema.length]), Buffer.from(schema), Buffer.from([0x00, 0x00, names.length]), ...names, Buffer.from(record),
+]);
+
 test("fsck finds a fact that names what the store does not hold, and an entry that retires a fact never current", () => {
   const history = makeHistory();
-  const id = (byte) => Buffer.concat([Buffer.from([0x01]), Buffer.alloc(32, byte)]);
-  const bytes = (text) => Buffer.concat([Buffer.from([text.length]), Buffer.from(text)]);
-  // A fact of state 00 with no actor and no subject, whose record in
-  // canonical JSON names one object no container holds.
-  const fact = Buffer.concat([
-    Buffer.from([0x00]), bytes("causet.provenance/v1"), Buffer.from([0x00, 0x00, 0x01]), id(0xab),
-    Buffer.from(`{"commit":"${"ab".repeat(32)}","schema":"causet.provenance/v1"}`),
-  ]);
+  // Its record in canonical JSON names one object no container holds.
+  const fact = recordFact("causet.provenance/v1", [binaryId(0xab)], `{"commit":"${"ab".repeat(32)}","schema":"causet.provenance/v1"}`);
   // A shared entry with no parents that retires a fact nothing added.
-  const entry = Buffer.concat([Buffer.from([0x01, 0x00, 0x00, 0x01]), id(0xcd), Buffer.from([0x00, 0x00])]);
+  const entry = Buffer.concat([Buffer.from([0x01, 0x00, 0x00, 0x01]), binaryId(0xcd), Buffer.from([0x00, 0x00])]);
   addContainer(history.native, [{ type: TYPES.fact, body: fact }, { type: TYPES.factLogEntry, body: entry }]);
   const found = cst(history.native, ["fsck"]);
   assert.equal(found.status, 1);
   assert.match(found.stderr, /the fact [0-9a-f]{64}: it names (ab){32}, which the store does not hold/);
   assert.match(found.stderr, /the fact-log entry [0-9a-f]{64}: it retires (cd){32}, which is not current at its parents/);
+});
+
+test("fsck finds a fact whose names leave out an object its record requires, or list one its record does not hold", () => {
+  const history = makeHistory();
+  const facts = [
+    recordFact("causet.provenance/v1", [], `{"commit":"${"ac".repeat(32)}","schema":"causet.provenance/v1"}`),
+    // A disposition requires its attachment.
+    recordFact("causet.disposition/v1", [], `{"attachment":"${"ae".repeat(32)}","schema":"causet.disposition/v1"}`),
+    recordFact("causet.resolution/v1", [binaryId(0xad)], '{"originatingCommit":"not an ID","schema":"causet.resolution/v1"}'),
+  ];
+  addContainer(history.native, facts.map((body) => ({ type: TYPES.fact, body })));
+  const found = cst(history.native, ["fsck"]);
+  assert.equal(found.status, 1);
+  assert.equal(found.stderr.match(/the fact [0-9a-f]{64}: its names are not its record's object IDs and its subject/g)?.length, facts.length, found.stderr);
 });
 
 test("fsck finds a parked fact of reason 02 that holds no cause, or one that is no cause", () => {
@@ -805,6 +825,138 @@ for (const format of ["sha1", "sha256"]) {
     assert.equal(checked.status, 0, checked.stderr);
   });
 }
+
+/**
+ * A Git repository in `format` with one commit, and helpers: `run` and `git`
+ * must succeed and give their output, `write` writes a work-tree file, and
+ * `importIt` imports it, again when it was before.
+ */
+function makeRepository(format) {
+  const root = scratch();
+  const repo = path.join(root, "source");
+  fs.mkdirSync(repo);
+  const run = (command, args, { input, env = {}, status = 0 } = {}) => {
+    const result = spawnSync(command, args, { cwd: repo, env: testEnv(env), input, encoding: "utf8" });
+    assert.equal(result.status, status, `${command} ${args.join(" ")}: ${result.stderr}${result.stdout}`);
+    return result.stdout.trim();
+  };
+  const git = (...args) => run("git", args);
+  const write = (name, text) => fs.writeFileSync(path.join(repo, name), text);
+  const importIt = () => {
+    const imported = cst(root, ["import", "source", "native"]);
+    assert.equal(imported.status, 0, imported.stderr);
+  };
+  git("init", "-q", "-b", "main", `--object-format=${format}`);
+  git("config", "user.name", "C O Mitter");
+  git("config", "user.email", "committer@example.com");
+  git("config", "core.autocrlf", "false");
+  write("base.txt", "base\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  return { root, repo, native: path.join(root, "native"), format, run, git, write, importIt };
+}
+
+for (const format of ["sha1", "sha256"]) {
+  test(`a resolution whose originating commit was collected is used on the copy as on the original, that commit's Git ID kept (${format})`, () => {
+    // A reconciliation that crashes once its resolution is published, is
+    // aborted, and has the commit it was making collected: the validators do
+    // not look for that commit, so the original still uses the resolution.
+    const history = makeRepository(format);
+    const { git, run, write } = history;
+    git("switch", "-q", "-c", "source");
+    write("base.txt", "source\n");
+    git("commit", "-q", "-am", "source");
+    git("switch", "-q", "main");
+    write("base.txt", "target\n");
+    git("commit", "-q", "-am", "target");
+    const original = (args, options) => run(cstCommand, [...cstPrefix(), ...args], options);
+    assert.equal(JSON.parse(cst(history.repo, ["reconcile", "source", "--json"], {}).stdout).code, "conflict-paused");
+    write("base.txt", "resolved\n");
+    git("add", "base.txt");
+    original(["reconcile", "--continue", "--json"], { env: { CAUSET_TEST_FAULT: "retention:after-publish" }, status: 70 });
+    original(["reconcile", "--abort", "--json"]);
+    git("reflog", "expire", "--expire=now", "--all");
+    git("gc", "-q", "--prune=now");
+    const carrier = git("for-each-ref", "--format=%(objectname)", "refs/causet/resolutions");
+    const [record] = JSON.parse(git("notes", "--ref=causet", "show", carrier)).records;
+    run("git", ["cat-file", "-e", record.originatingCommit], { status: 1 });
+
+    history.importIt();
+    const translate = translator(history);
+    for (const args of [["metadata", "status", "--json"], ["metadata", "validate", "--json"], ["metadata", "validate", "--strict", "--json"]]) {
+      const { expected, answered } = bothWithStatus(history, translate, args);
+      const report = JSON.parse(answered);
+      assert.deepEqual(report, asCopy(JSON.parse(expected), history), args.join(" "));
+      assert.equal(report.scopes.sharedPortable.resolutions.acceptedRefCount, 1);
+    }
+    // A change's identity and a ref's name are never translated (facts.md §3.2).
+    const { expected, answered } = both(history, translate, ["receipts", "--json"]);
+    const { originatingChangeId, ref } = record;
+    assert.deepEqual(JSON.parse(answered), JSON.parse(expected).map((each) => (each.id === record.id ? { ...each, originatingChangeId, ref } : each)));
+    assert.equal(JSON.parse(answered).find((each) => each.id === record.id).originatingCommit, record.originatingCommit);
+    assert.deepEqual(parkedAt(history.native), []);
+    const checked = cst(history.native, ["fsck"]);
+    assert.equal(checked.status, 0, checked.stderr);
+  });
+}
+
+test("an import leaves out what the original answers for only from loose objects, until a ref reaches them", () => {
+  const history = makeRepository("sha1");
+  const { git, run } = history;
+  const blob = (text) => run("git", ["hash-object", "-w", "--stdin"], { input: text });
+  const note = (on, records) => run("git", ["notes", "--ref=causet", "add", "-F", "-", on], { input: JSON.stringify({ schema: "causet.note/v1", records }) });
+  // A resolution as cst writes one, but for the retention commit that
+  // reaches its stages.
+  const stages = Object.fromEntries(["base", "ours", "theirs"].map((stage) => [stage, { mode: "100644", blob: blob(`the ${stage} stage\n`) }]));
+  const signature = `rsig_${createHash("sha256").update(JSON.stringify({ algorithm: "ordered-three-way-blobs/v1", ...stages })).digest("hex")}`;
+  const result = blob("resolved\n");
+  const tree = run("git", ["mktree"], { input: `100644 blob ${result}\tresult\n` });
+  const carrier = git("commit-tree", tree, "-m", `Conflict resolution\n\nResolution-Signature: ${signature}\nResult-Blob: ${result}`);
+  const ref = `refs/causet/resolutions/${signature}/${result}`;
+  git("update-ref", ref, carrier);
+  // A commit no ref reaches, as an amend leaves one: the resolution's
+  // originating commit, which the validators do not look for, and the
+  // attachment of an empty container.
+  const amended = git("commit-tree", "HEAD^{tree}", "-m", "amended since");
+  note(carrier, [{
+    schema: "causet.resolution/v1", type: "resolution", id: "res_loose", signature, algorithm: "ordered-three-way-blobs/v1", ...stages,
+    resultBlob: result, resultMode: "100644", originalPath: "base.txt", originatingApplication: "app_x", originatingCommit: amended,
+    originatingChangeId: "ch_x", decision: "created", ref, resolutionCommit: carrier, createdAt: "2026-01-01T00:00:00.000Z",
+  }]);
+  note(amended, []);
+
+  history.importIt();
+  const found = cst(history.repo, ["metadata", "validate", "--json"], {});
+  assert.equal(found.status, 0, found.stdout + found.stderr);
+  const lacking = cstWithoutGit(history.native, ["metadata", "validate", "--json"]);
+  assert.equal(lacking.status, 1, lacking.stderr);
+  const missing = JSON.parse(lacking.stdout).diagnostics.filter((item) => item.severity === "error" && item.code !== "missing-resolution-record");
+  assert.deepEqual(missing.map((item) => [item.code, item.subject]).sort(), [
+    ["missing-attachment", amended],
+    ...Array(3).fill(["missing-referenced-object", "res_loose"]),
+  ]);
+
+  const originating = () => {
+    const listed = cstWithoutGit(history.native, ["receipts", "--json"]);
+    assert.equal(listed.status, 0, listed.stderr);
+    return JSON.parse(listed.stdout).filter((each) => each.id === "res_loose").map((each) => each.originatingCommit);
+  };
+  assert.deepEqual(originating(), [], "no reader uses a record whose required objects are missing");
+
+  const retained = cst(history.repo, ["metadata", "retain", "--apply", "--json"], {});
+  assert.equal(retained.status, 0, retained.stderr);
+  history.importIt();
+  assert.deepEqual(originating(), [amended], "still unheld, so still its Git ID");
+  // Held since, it is native, and the fact that kept its Git ID is retired.
+  git("update-ref", "refs/keep/amended", amended);
+  history.importIt();
+  assert.deepEqual(originating(), [names(history.native, "sha1").get(amended)]);
+  const checked = cst(history.native, ["fsck"]);
+  assert.equal(checked.status, 0, checked.stderr);
+  const { expected, answered } = bothWithStatus(history, translator(history), ["metadata", "validate", "--json"]);
+  assert.deepEqual(JSON.parse(answered), asCopy(JSON.parse(expected), history));
+  assert.equal(JSON.parse(answered).summary.errors, 0);
+});
 
 test("a resolution cst wrote is valid on the copy as on the original: its Git record keeps the stage order its signature hashes", async () => {
   // A generated history whose index forces a resolution, as `cst resolve`

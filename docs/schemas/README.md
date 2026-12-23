@@ -40,7 +40,8 @@ and rebase timing snapshots include and exclude.
   the runtime validators enforce the repository's actual format. In a
   native repository, what `cst provenance`, `cst receipts`,
   `cst metadata status` and `cst metadata validate` print carries native IDs
-  instead, 64 hex characters whatever the original's format
+  instead, 64 hex characters whatever the original's format, except where a
+  record names an object the store does not hold: that keeps its Git ID
   ([facts](../native-history/facts.md#32-the-record)).
 - Documents are open: unknown members are tolerated, and `required` lists
   only what the current writer always emits. What may change inside one
