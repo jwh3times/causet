@@ -195,7 +195,7 @@ pub(crate) fn required_fields(record: &Value) -> HashSet<String> {
 /// the fact's `names` list it; any other text there is a Git ID kept as the
 /// original held it (§3.2). A SHA-256 Git ID is as long as a native ID, so
 /// only the names tell them apart.
-pub fn named(text: &str, names: &[NativeId]) -> Option<NativeId> {
+pub fn native_id_in(text: &str, names: &[NativeId]) -> Option<NativeId> {
   NativeId::from_hex(text).filter(|id| names.contains(id))
 }
 
@@ -204,7 +204,8 @@ pub fn named(text: &str, names: &[NativeId]) -> Option<NativeId> {
 /// checks it fails: of a note-record family in a version this build knows
 /// and valid by its schema with its attachment; inside the canonical
 /// profile; and with its attachment and each object the validators look for
-/// held. The fact derivation and the roots both ask this, so they agree.
+/// held. The fact derivation and the roots both ask this, so every record
+/// that becomes a fact has given its roots.
 fn acceptance(
   record: &Value,
   attachment: &str,
@@ -265,7 +266,7 @@ fn fact_of_record(
   names.push(subject);
   names.sort();
   names.dedup();
-  if object_ids(record).iter().any(|(_, id)| !natives.contains_key(id) && named(id, &names).is_some()) {
+  if object_ids(record).iter().any(|(_, id)| !natives.contains_key(id) && native_id_in(id, &names).is_some()) {
     return Err(Cause::MissingObject);
   }
   let fields: HashSet<String> = ids.into_iter().map(|(field, _)| field).collect();
@@ -302,11 +303,13 @@ pub(crate) fn translate(value: &Value, path: &str, fields: &HashSet<String>, nat
 /// The family whose `resolutionCommit` is a carrier, and no root (§5.5).
 const RESOLUTION_SCHEMA: &str = "causet.resolution/v1";
 
-/// The objects the records import can take name (§5.5), as Git IDs in
-/// lowercase hex: each commit or Git tag among them is a root of import's
-/// walk, so it gets a native commit or tag, and import leaves out the rest.
-/// A resolution's `resolutionCommit`, also its subject, is a carrier and is
-/// no root. `held` says whether the store holds an object.
+/// The held objects named by the records that pass `acceptance` (§5.5), as
+/// Git IDs in lowercase hex: each commit or Git tag among them is a root of
+/// import's walk, so it gets a native commit or tag, and import leaves out
+/// the rest. A resolution's `resolutionCommit`, also its subject, is a
+/// carrier and is no root. A record `fact_of_record` then parks, since an unheld ID of it
+/// spells a native one, has given its roots all the same: that is known only
+/// once the native IDs are. `held` says whether the store holds an object.
 pub fn roots_of_notes(notes: &[Note], format: &str, held: impl Fn(&str) -> bool) -> Vec<String> {
   let mut roots = Vec::new();
   for note in notes {

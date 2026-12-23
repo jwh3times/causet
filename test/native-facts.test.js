@@ -271,39 +271,42 @@ test("recording a fact changes no native commit's ID, and the next import adds i
   assert.deepEqual(JSON.parse(answered), JSON.parse(expected));
 });
 
+/** A native ID as a fact's binary fields hold it: its algorithm, then one byte repeated. */
+const binaryId = (byte) => Buffer.concat([Buffer.from([0x01]), Buffer.alloc(32, byte)]);
+
+/**
+ * The body of a fact of state 00 with no actor and no subject (facts.md
+ * §3.1), whose `names` are these IDs and whose record is this text.
+ */
+const recordFact = (schema, names, record) => Buffer.concat([
+  Buffer.from([0x00, schema.length]), Buffer.from(schema), Buffer.from([0x00, 0x00, names.length]), ...names, Buffer.from(record),
+]);
+
 test("fsck finds a fact that names what the store does not hold, and an entry that retires a fact never current", () => {
   const history = makeHistory();
-  const id = (byte) => Buffer.concat([Buffer.from([0x01]), Buffer.alloc(32, byte)]);
-  const bytes = (text) => Buffer.concat([Buffer.from([text.length]), Buffer.from(text)]);
-  // A fact of state 00 with no actor and no subject, whose record in
-  // canonical JSON names one object no container holds.
-  const fact = Buffer.concat([
-    Buffer.from([0x00]), bytes("causet.provenance/v1"), Buffer.from([0x00, 0x00, 0x01]), id(0xab),
-    Buffer.from(`{"commit":"${"ab".repeat(32)}","schema":"causet.provenance/v1"}`),
-  ]);
-  // One whose names leave out the commit its record requires, and one that
-  // names what its record does not hold.
-  const unnamed = Buffer.concat([
-    Buffer.from([0x00]), bytes("causet.provenance/v1"), Buffer.from([0x00, 0x00, 0x00]),
-    Buffer.from(`{"commit":"${"ac".repeat(32)}","schema":"causet.provenance/v1"}`),
-  ]);
-  const stray = Buffer.concat([
-    Buffer.from([0x00]), bytes("causet.resolution/v1"), Buffer.from([0x00, 0x00, 0x01]), id(0xad),
-    Buffer.from('{"originatingCommit":"not an ID","schema":"causet.resolution/v1"}'),
-  ]);
-  // A disposition whose names leave out its attachment, which it requires.
-  const detached = Buffer.concat([
-    Buffer.from([0x00]), bytes("causet.disposition/v1"), Buffer.from([0x00, 0x00, 0x00]),
-    Buffer.from(`{"attachment":"${"ae".repeat(32)}","schema":"causet.disposition/v1"}`),
-  ]);
+  // Its record in canonical JSON names one object no container holds.
+  const fact = recordFact("causet.provenance/v1", [binaryId(0xab)], `{"commit":"${"ab".repeat(32)}","schema":"causet.provenance/v1"}`);
   // A shared entry with no parents that retires a fact nothing added.
-  const entry = Buffer.concat([Buffer.from([0x01, 0x00, 0x00, 0x01]), id(0xcd), Buffer.from([0x00, 0x00])]);
-  addContainer(history.native, [fact, unnamed, stray, detached].map((body) => ({ type: TYPES.fact, body })).concat({ type: TYPES.factLogEntry, body: entry }));
+  const entry = Buffer.concat([Buffer.from([0x01, 0x00, 0x00, 0x01]), binaryId(0xcd), Buffer.from([0x00, 0x00])]);
+  addContainer(history.native, [{ type: TYPES.fact, body: fact }, { type: TYPES.factLogEntry, body: entry }]);
   const found = cst(history.native, ["fsck"]);
   assert.equal(found.status, 1);
   assert.match(found.stderr, /the fact [0-9a-f]{64}: it names (ab){32}, which the store does not hold/);
-  assert.equal(found.stderr.match(/the fact [0-9a-f]{64}: its names are not its record's object IDs and its subject/g)?.length, 3, found.stderr);
   assert.match(found.stderr, /the fact-log entry [0-9a-f]{64}: it retires (cd){32}, which is not current at its parents/);
+});
+
+test("fsck finds a fact whose names leave out an object its record requires, or list one its record does not hold", () => {
+  const history = makeHistory();
+  const facts = [
+    recordFact("causet.provenance/v1", [], `{"commit":"${"ac".repeat(32)}","schema":"causet.provenance/v1"}`),
+    // A disposition requires its attachment.
+    recordFact("causet.disposition/v1", [], `{"attachment":"${"ae".repeat(32)}","schema":"causet.disposition/v1"}`),
+    recordFact("causet.resolution/v1", [binaryId(0xad)], '{"originatingCommit":"not an ID","schema":"causet.resolution/v1"}'),
+  ];
+  addContainer(history.native, facts.map((body) => ({ type: TYPES.fact, body })));
+  const found = cst(history.native, ["fsck"]);
+  assert.equal(found.status, 1);
+  assert.equal(found.stderr.match(/the fact [0-9a-f]{64}: its names are not its record's object IDs and its subject/g)?.length, facts.length, found.stderr);
 });
 
 test("fsck finds a parked fact of reason 02 that holds no cause, or one that is no cause", () => {
@@ -897,7 +900,7 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
-test("a copy holds only what a ref reaches, so what only loose objects answer on the original is missing on it until a ref reaches them", () => {
+test("an import leaves out what the original answers for only from loose objects, until a ref reaches them", () => {
   const history = makeRepository("sha1");
   const { git, run } = history;
   const blob = (text) => run("git", ["hash-object", "-w", "--stdin"], { input: text });

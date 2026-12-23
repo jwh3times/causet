@@ -1003,7 +1003,9 @@ pub struct ObjectReference {
   pub field: String,
 }
 
-/// `referencedObjectsForRecord`: every object a record names, in its order.
+/// `referencedObjectsForRecord`: every object a record requires, in its
+/// order. A record may name others, such as a resolution's
+/// `originatingCommit`, which the validators do not look for.
 pub fn referenced_objects(record: Option<&Value>) -> Vec<ObjectReference> {
   let schema = as_str(get(record, "schema")).map(|units| canonical_schema(&lossy(units)));
   let mut objects = Vec::new();

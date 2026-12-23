@@ -23,7 +23,7 @@ use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
 use causet_engine::types::{ObjectRecord, RefEntry};
 use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::Scope;
-use causet_history::notes::named;
+use causet_history::notes::native_id_in;
 use causet_import::store_error;
 use causet_model::canonical::record_digest;
 use causet_model::js::{get, locale_compare};
@@ -229,7 +229,7 @@ impl<'a> NativeInventory<'a> {
   fn to_git(&self, value: &Value, path: &str, fields: &HashSet<&str>, names: &[NativeId]) -> GitResult<Value> {
     Ok(match value {
       Value::String(units) if fields.contains(path) => {
-        match named(&json::lossy(units), names) {
+        match native_id_in(&json::lossy(units), names) {
           Some(native) => string(&self.repository.git_id(&native)?),
           None => value.clone(),
         }

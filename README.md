@@ -1030,9 +1030,9 @@ import into it included, and the Git repository is imported again into a new
 directory.
 Import also reads the history of `refs/notes/causet`, or of
 `refs/notes/vcs-lab` in a repository with only the legacy names, into the
-fact log: one entry per notes commit, each record a fact whose object IDs
-are native, and a record it cannot take kept as a parked fact
-([facts](docs/native-history/facts.md)). Commits a record names, such as a
+fact log: one entry per notes commit, each record a fact that names
+each object the store holds by its native ID, and a record it cannot take kept
+as a parked fact ([facts](docs/native-history/facts.md)). Commits a record names, such as a
 landing's absorbed commits, get native commits too. Into the fact log's
 local chain it writes the original's disputed copies under
 `refs/causet/quarantine/` and the dispositions of its

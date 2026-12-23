@@ -4674,7 +4674,7 @@ test("batched resolution catalog scans use a bounded number of Git processes as 
         resultBlob: ordinal % 4 === 3 ? null : resultBlob,
       });
     }
-    // cst retains what a resolution names as it publishes one.
+    // cst retains what a resolution requires as it publishes one.
     vlab(repo, "metadata", "retain", "--apply", "--json");
   };
 
@@ -4765,7 +4765,7 @@ test("the metadata inventory shares notes discovery and object reads without add
       resultBlob,
     });
   }
-  // cst retains what a resolution names as it publishes one.
+  // cst retains what a resolution requires as it publishes one.
   vlab(repo, "metadata", "retain", "--apply", "--json");
 
   // The inventory validates portable notes, tracked specifications, shared-local

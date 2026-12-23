@@ -120,7 +120,7 @@ fn check_fact(store: &Store, fact: &Fact) -> Result<Result<(), String>, StoreErr
         None => return Ok(Err(format!("its record's {field} is no native ID"))),
       }
     } else {
-      expected.extend(crate::notes::named(&id, names));
+      expected.extend(crate::notes::native_id_in(&id, names));
     }
   }
   expected.extend(subject.iter().copied());
