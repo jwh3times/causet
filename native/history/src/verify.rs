@@ -90,7 +90,9 @@ pub fn problems(store: &Store) -> Result<Vec<String>, StoreError> {
 
 /// A fact's problem, or a read that failed: a record that is not the
 /// canonical JSON of the schema it names, names that are not its record's
-/// object IDs and its subject (§3.2), or a name the store does not hold.
+/// object IDs and its subject (§3.2), or a name the store does not hold. An
+/// object ID the names leave out is a Git ID import kept, which only a field
+/// the validators do not look for may hold.
 fn check_fact(store: &Store, fact: &Fact) -> Result<Result<(), String>, StoreError> {
   let Fact::Record { schema, subject, names, record, .. } = fact else {
     return Ok(Ok(()));
@@ -110,10 +112,15 @@ fn check_fact(store: &Store, fact: &Fact) -> Result<Result<(), String>, StoreErr
     return Ok(Err("its schema is not its record's".into()));
   }
   let mut expected: Vec<NativeId> = Vec::new();
+  let required = crate::notes::required_fields(&parsed);
   for (field, id) in crate::notes::object_ids(&parsed) {
-    match NativeId::from_hex(&id) {
-      Some(id) => expected.push(id),
-      None => return Ok(Err(format!("its record's {field} is no native ID"))),
+    if required.contains(&field) {
+      match NativeId::from_hex(&id) {
+        Some(id) => expected.push(id),
+        None => return Ok(Err(format!("its record's {field} is no native ID"))),
+      }
+    } else {
+      expected.extend(crate::notes::named(&id, names));
     }
   }
   expected.extend(subject.iter().copied());

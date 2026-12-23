@@ -4,9 +4,12 @@
 //! record it cannot take, and a repeated copy.
 
 use causet_history::fact::{Cause, Fact, Reason};
-use causet_history::notes::{Note, facts_of_notes};
+use causet_history::notes::{Note, facts_of_notes, object_ids};
 use causet_model::json::{self, Value};
+use causet_model::registry::RECORD_FAMILIES;
+use causet_model::schemas::{object_id_fields, referenced_objects};
 use causet_store::id::NativeId;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 fn vectors() -> Value {
@@ -224,6 +227,167 @@ fn a_parked_record_names_the_first_check_it_fails_as_its_cause() {
   assert_eq!(cause_of(EXAMPLE_GIT, &unknown_fraction), Cause::Invalid);
   let unheld_fraction = carried_from("prov_both", missing).replace(r#""origin""#, r#""weight":0.5,"origin""#);
   assert_eq!(cause_of(EXAMPLE_GIT, &unheld_fraction), Cause::NonCanonical);
+}
+
+/// A valid record of each note-record family that holds an object ID at
+/// every field its schema gives one, each written `@`, with the field that
+/// names its attachment.
+const EVERY_FAMILY: [(&str, &str); 12] = [
+  ("landingCommit", r#"{"schema":"causet.landing/v1","type":"landing","id":"land_x","mode":"compact","sourceHead":"@","targetBefore":"@","landingCommit":"@","base":"@","resultTree":"@","absorbedCommits":["@"],"absorbedChanges":["ch_x"]}"#),
+  ("appliedCommit", r#"{"schema":"causet.application/v1","type":"application","id":"app_x","originCommit":"@","appliedCommit":"@","targetBefore":"@","originChangeId":"ch_x","appliedChangeId":"ch_x","relation":"causal"}"#),
+  ("appliedCommit", r#"{"schema":"causet.application/v4","type":"application","id":"app_x","originCommit":"@","appliedCommit":"@","targetBefore":"@","sourceTree":"@","resultTree":"@","originChangeId":"ch_x","appliedChangeId":"ch_x","relation":"causal","resolutions":[{"base":{"blob":"@"},"ours":{"blob":"@"},"theirs":{"blob":"@"}}]}"#),
+  ("resultCommit", r#"{"schema":"causet.reconciliation/v6","type":"reconciliation","id":"reconcile_x","sourceHead":"@","targetBefore":"@","resultCommit":"@","targetTreeBefore":"@","sourceTree":"@","resultTree":"@","absorbedCommits":["@"],"absorbedChanges":["ch_x"],"applied":[{"sourceCommit":"@","appliedCommit":"@"}],"forkedSourceCommits":["@"]}"#),
+  ("commit", r#"{"schema":"causet.provenance/v1","type":"provenance","id":"prov_x","commit":"@","changeId":null,"actors":[{"role":"authored","actor":"A"}],"origin":"carried","carriedFrom":["@"]}"#),
+  ("appliedCommit", r#"{"schema":"causet.rebase-application/v1","type":"rebase-application","id":"rapp_x","originCommit":"@","appliedCommit":"@","targetBefore":"@","sourceTree":"@","targetBeforeTree":"@","resultTree":"@","originChangeId":"ch_x","appliedChangeId":"ch_x","relation":"causal-rebase","rebaseOperation":"rebase_x","conflictedPaths":[],"resolutions":[],"semanticMerges":[]}"#),
+  ("resultCommit", r#"{"schema":"causet.rebase/v1",REBASE}"#),
+  ("resultCommit", r#"{"schema":"causet.rebase/v2",REBASE,MERGES}"#),
+  ("resultCommit", r#"{"schema":"causet.rebase/v3",REBASE,MERGES,"interactive":[{"commit":"@","target":"@"}],"amendments":[{"commit":"@","originCommit":"@","treeBefore":"@","treeAfter":"@"}],"absorptions":[{"survivingCommit":"@","absorbedCommits":["@"]}]}"#),
+  ("commit", r#"{"schema":"causet.amendment/v1","type":"amendment","id":"amend_x","commit":"@","originCommit":"@","treeBefore":"@","treeAfter":"@","changeId":"ch_x","rebaseOperation":"rebase_x"}"#),
+  ("survivingCommit", r#"{"schema":"causet.interactive-absorption/v1","type":"interactive-absorption","id":"absorb_x","survivingCommit":"@","absorbedCommits":["@"],"absorbedChanges":["ch_y"],"survivingChangeId":"ch_x","action":"squash","rebaseOperation":"rebase_x"}"#),
+  ("resolutionCommit", r#"{"schema":"causet.resolution/v1","type":"resolution","id":"res_x","algorithm":"ordered-three-way-blobs/v1","signature":"rsig_SIGNATURE","base":{"blob":"@"},"ours":{"blob":"@"},"theirs":{"blob":"@"},"resultBlob":"@","resolutionCommit":"@","originatingCommit":"@","ref":"refs/causet/resolutions/x"}"#),
+];
+const REBASE: &str = r#""type":"rebase","id":"rebase_x","sourceHead":"@","ontoHead":"@","physicalBase":"@","resultCommit":"@","sourceTree":"@","ontoTree":"@","resultTree":"@","absorbedCommits":["@"],"forkedSourceCommits":["@"],"absorbedChanges":["ch_x"],"omitted":[{"commit":"@"}],"acceptedCandidates":[{"commit":"@"}],"excludedByRange":[{"commit":"@"}],"range":{"base":"@","tip":"@"},"effectiveBase":{"commit":"@"},"planFingerprint":"SIGNATURE","applications":[{"sourceCommit":"@","appliedCommit":"@","targetBeforeTree":"@","resultTree":"@","sourceChangeId":"ch_x","appliedChangeId":"ch_x","relation":"causal-rebase"}]"#;
+const MERGES: &str = r#""recreatedMerges":[{"originCommit":"@","resultCommit":"@","originChangeId":"ch_m","changeId":"ch_n","relation":"recreated-merge","cleanJoin":true,"resolutions":[],"parents":[{"commit":"@"},{"commit":"@"}]}]"#;
+
+/// Each family's record in a repository of this algorithm, its object IDs
+/// distinct, with its attachment, and each ID with the field it is at: those
+/// whose object the validators look for, and the rest.
+struct Sample {
+  text: String,
+  attachment: String,
+  required: Vec<(String, String)>,
+  rest: Vec<(String, String)>,
+}
+
+fn samples(format: &str) -> Vec<Sample> {
+  let width = if format == "sha256" { 64 } else { 40 };
+  EVERY_FAMILY
+    .iter()
+    .map(|(attached, shape)| {
+      let shape = shape.replace("REBASE", REBASE).replace("MERGES", MERGES).replace("SIGNATURE", &"ab".repeat(32));
+      let mut text = String::new();
+      for (at, part) in shape.split('@').enumerate() {
+        if at > 0 {
+          text.push_str(&format!("{at:0width$x}"));
+        }
+        text.push_str(part);
+      }
+      let record = json::parse(&text).unwrap();
+      let looked_for: Vec<String> = referenced_objects(Some(&record)).into_iter().map(|object| json::lossy(&object.oid)).collect();
+      let ids = object_ids(&record);
+      let fields: BTreeSet<&str> = ids.iter().map(|(field, _)| field.as_str()).collect();
+      let schema = json::lossy(match member(&record, "schema") { Value::String(units) => units, _ => panic!() });
+      assert_eq!(fields, object_id_fields(&schema).iter().copied().collect(), "{schema}: the sample holds every object-ID field");
+      let attachment = ids.iter().find(|(field, _)| field == attached).unwrap().1.clone();
+      let (required, rest) = ids.into_iter().partition(|(_, id)| looked_for.contains(id));
+      Sample { text, attachment, required, rest }
+    })
+    .collect()
+}
+
+/// The native ID a store holding `git` has for it.
+fn native_of(git: &str) -> NativeId {
+  NativeId::of(causet_store::id::Type::Content, git.as_bytes())
+}
+
+/// The one fact a sample gives when the store holds all but the objects
+/// `unheld` names.
+fn fact_without(sample: &Sample, format: &str, unheld: &[&str]) -> Fact {
+  let note = Note { attachment: sample.attachment.clone(), bytes: Some(container(&sample.text)) };
+  let mut facts = facts_of_notes(&[note], format, |id| (!unheld.contains(&id)).then(|| native_of(id)));
+  assert_eq!(facts.len(), 1, "{}", sample.text);
+  facts.remove(0)
+}
+
+#[test]
+fn an_unheld_object_the_validators_do_not_look_for_keeps_its_git_id_in_every_family() {
+  let registered: BTreeSet<String> = RECORD_FAMILIES
+    .iter()
+    .filter(|family| family.scope == "note-record")
+    .flat_map(|family| family.registered.iter().map(|version| format!("{}/v{version}", family.name)))
+    .collect();
+  for format in ["sha1", "sha256"] {
+    let mut families = BTreeSet::new();
+    let mut with_rest = BTreeSet::new();
+    for sample in samples(format) {
+      let rest: Vec<&str> = sample.rest.iter().map(|(_, id)| id.as_str()).collect();
+      let Fact::Record { schema, subject, names, record, .. } = fact_without(&sample, format, &rest) else {
+        panic!("{format}: a record whose required objects are held is a fact: {}", sample.text);
+      };
+      let schema = String::from_utf8(schema).unwrap();
+      assert_eq!(subject, Some(native_of(&sample.attachment)));
+      let expected: BTreeSet<NativeId> = sample.required.iter().map(|(_, id)| native_of(id)).collect();
+      assert_eq!(names, expected.into_iter().collect::<Vec<_>>(), "{schema}: it names what the store holds, and nothing else");
+      let mut expected = sample.text.clone();
+      for (_, id) in &sample.required {
+        expected = expected.replace(&format!("\"{id}\""), &format!("\"{}\"", native_of(id)));
+      }
+      let expected = causet_model::canonical::canonical_json(&json::parse(&expected).unwrap()).unwrap();
+      assert_eq!(String::from_utf8(record).unwrap(), expected, "{schema}");
+      // With everything held, every object ID is native and named.
+      let Fact::Record { names, .. } = fact_without(&sample, format, &[]) else { panic!("{schema}") };
+      let all: BTreeSet<NativeId> = sample.required.iter().chain(&sample.rest).map(|(_, id)| native_of(id)).collect();
+      assert_eq!(names, all.into_iter().collect::<Vec<_>>(), "{schema}");
+      if !rest.is_empty() {
+        with_rest.insert(schema.clone());
+      }
+      families.insert(schema);
+    }
+    assert_eq!(families, registered, "a sample of every note-record family");
+    let holding = ["application/v4", "rebase/v1", "rebase/v2", "rebase/v3", "reconciliation/v6", "resolution/v1"];
+    assert_eq!(with_rest, holding.iter().map(|name| format!("causet.{name}")).collect(), "the families with such an ID");
+  }
+}
+
+#[test]
+fn an_unheld_object_the_validators_look_for_parks_the_record_in_every_family() {
+  for format in ["sha1", "sha256"] {
+    for sample in samples(format) {
+      for (field, id) in &sample.required {
+        match fact_without(&sample, format, &[id]) {
+          Fact::Parked { reason: Reason::Untaken(Cause::MissingObject), .. } => {}
+          other => panic!("{format}, without {field}: {other:?}"),
+        }
+      }
+    }
+  }
+}
+
+#[test]
+fn a_text_at_an_object_id_field_the_validators_do_not_read_is_kept_as_it_is() {
+  let sample = samples("sha1").pop().unwrap();
+  let (_, origin) = sample.rest[0].clone();
+  // Not an ID at all, and an unheld one in capitals: neither is changed.
+  for kept in ["not an ID", "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD"] {
+    let sample = Sample { text: sample.text.replace(&origin, kept), attachment: sample.attachment.clone(), required: vec![], rest: vec![] };
+    let Fact::Record { record, .. } = fact_without(&sample, "sha1", &[kept, &kept.to_ascii_lowercase()]) else {
+      panic!("{kept}");
+    };
+    assert!(String::from_utf8(record).unwrap().contains(&format!("\"originatingCommit\":\"{kept}\"")), "{kept}");
+  }
+}
+
+#[test]
+fn an_unheld_id_that_spells_a_native_id_the_fact_names_parks_the_record() {
+  // A reader tells a native ID from a Git ID kept as it is by the fact's
+  // names, so a text that spells one of them can't be kept.
+  let sample = samples("sha256").pop().unwrap();
+  let (_, origin) = sample.rest[0].clone();
+  let spelled = |id: NativeId| {
+    let text = sample.text.replace(&origin, &id.hex());
+    let note = Note { attachment: sample.attachment.clone(), bytes: Some(container(&text)) };
+    facts_of_notes(&[note], "sha256", |git| (git != id.hex()).then(|| native_of(git)))
+  };
+  let named = spelled(native_of(&sample.attachment));
+  assert!(matches!(named.as_slice(), [Fact::Parked { reason: Reason::Untaken(Cause::MissingObject), .. }]), "{named:?}");
+  // One that spells a native ID the fact does not name is a Git ID like any other.
+  let other = spelled(native_of("no object of the record"));
+  assert!(matches!(other.as_slice(), [Fact::Record { .. }]), "{other:?}");
+  // One the store holds is translated, whatever it spells.
+  let text = sample.text.replace(&origin, &native_of(&sample.attachment).hex());
+  let note = Note { attachment: sample.attachment.clone(), bytes: Some(container(&text)) };
+  let held = facts_of_notes(&[note], "sha256", |git| Some(native_of(git)));
+  assert!(matches!(held.as_slice(), [Fact::Record { .. }]), "{held:?}");
 }
 
 #[test]

@@ -101,7 +101,7 @@ bridge, and no reader uses it as a record.
   published schema gives it the object-ID pattern,
   `^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`, directly or through its `oid` or
   `oidOrNull` definitions. In a fact it is the text form of the native ID of
-  what it names:
+  what it names, when the store holds that:
   - the native commit or native tag imported from a Git commit or tag, when
     there is one;
   - otherwise the store's object for that Git ID: a tree, content or a
@@ -110,6 +110,18 @@ bridge, and no reader uses it as a record.
   A reader validates a fact through its Git record (§4.2), so
   `native/model`'s validators serve facts and Git records alike (decision
   5).
+- **Required objects, and the rest.** `native/model`'s validators look for
+  the object at some of a record's object IDs, its **required** ones, which
+  `referenced_objects` in `native/model/src/schemas.rs` lists: a resolution's
+  `resolutionCommit` and stage and result blobs are, and its
+  `originatingCommit` is not. A disposition's `attachment` is required too. An
+  object ID that is not required may name an object the original no longer
+  holds, such as a commit collected since. When the store does not hold it,
+  it stays in the fact as the record holds it, a Git ID, and `names` leaves it
+  out (#532).
+- **Telling them apart.** A string at an object-ID member is a native ID
+  exactly when `names` lists it. Its length does not say, since a SHA-256 Git
+  ID is as long as a native ID.
 - **What is not translated.** Every other member stays as the record holds
   it, though it may look like an ID: a change's identity, including the
   `git:<commit>` form a commit with no `Change-Id` gets
@@ -120,13 +132,15 @@ bridge, and no reader uses it as a record.
   legacy `vcs-lab.` alias.
 - **`subject`** is the native form of the object whose note held the record,
   and absent for a record no note holds, such as a disposition.
-- **`names`** lists every object ID the record holds and the subject, each
-  once. It is what reachability follows (operations.md §5), and readers find
-  a fact's objects without parsing its JSON.
-- **`actor`** is absent on an imported fact. A record's ID depends on the
-  record alone, so two clones that import it, from different notes commits,
-  hold the same fact. The entry that adds it says who recorded it (§4). A
-  fact recorded natively has an actor.
+- **`names`** lists every native ID the record holds at an object-ID member
+  and the subject, each once. It is what reachability follows
+  (operations.md §5), and readers find a fact's objects without parsing its
+  JSON.
+- **`actor`** is absent on an imported fact. A fact's ID depends on the
+  record, and on which of its objects that are not required the store holds,
+  so two clones that import it from different notes commits hold the same
+  fact when they hold the same of those. The entry that adds it says who
+  recorded it (§4). A fact recorded natively has an actor.
 
 A record the profile refuses, such as one holding a fraction, cannot be a
 fact; import parks it (§3.3).
@@ -136,7 +150,7 @@ fact; import parks it (§3.3).
 | Reason | What it holds | `place` | `id` | The bytes |
 | --- | --- | --- | --- | --- |
 | `01` | a note import cannot read: over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
-| `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, or naming an object the store does not hold | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
+| `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, or requiring an object the store does not hold (§3.2) | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `03` | a repeated copy: a record that gives a fact an earlier record of the same note gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
 | `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
@@ -155,7 +169,7 @@ record fails, in this order (§5.2, 2):
 | --- | --- | --- |
 | `01` | `invalid` | the validators refuse it: not of a note-record family, of a version this build does not know, or invalid by its schema |
 | `02` | `non-canonical` | the validators accept it, but it is outside the canonical profile: it holds a fraction, a number beyond 2^53 − 1, or negative zero |
-| `03` | `missing-object` | its attachment, or an object one of its object IDs names, is one the store does not hold |
+| `03` | `missing-object` | its attachment, or a required object (§3.2), is one the store does not hold; or an object ID the store holds nothing for spells a native ID in the fact's `names`, which a reader would take it for |
 
 A parked fact of reason `02` with no cause, or with cause `00` or
 `04`–`ff`, is corrupt, as an unknown reason is. A parked fact of any other
@@ -164,8 +178,9 @@ reason holds no cause. The causes are kept in one place, `Cause` in
 an import bug: the
 original's `metadata validate` reports a missing attachment or referenced
 object as an error, and the copy runs the same validators against its own
-store, so a record parked as `missing-object` that the copy's validators
-accept names an object Git holds and the store does not.
+store and find the same object missing. So a record parked as
+`missing-object` that the copy's validators accept is an import bug, unless
+an object ID of it spells a native ID, as the table says.
 
 ### 3.4 Scope
 
@@ -455,10 +470,10 @@ container, and no record in them is read. Each note gives facts:
    `01`.
 2. **Each record** in its `records` array, in order, is a fact when import
    can take it: of a note-record family, in a version this build knows,
-   valid by its schema, inside the
-   canonical profile, and every object ID it holds, and its attachment,
-   naming an object the store holds. Otherwise it is a parked fact of reason
-   `02`, whose cause is the first of those checks it fails (§3.3).
+   valid by its schema, inside the canonical profile, and with its
+   attachment and every required object (§3.2) in the store. Otherwise it is
+   a parked fact of reason `02`, whose cause is the first of those checks it
+   fails (§3.3).
 3. **A record that gives a fact an earlier record of the note gave,** in
    the same text or not, also gives a parked fact of reason `03`, so its
    logical ID stays conflicted. A fact names its attachment, so no record of
@@ -527,8 +542,21 @@ blobs, so it stays a preserved Git object, which the fact names, unless
 another root reaches it.
 
 Import therefore reads the records before it derives commits: the object IDs
-in the records it can take are roots, and each record is translated once the
-roots' native commits exist.
+in the records it can take are roots, but for those naming nothing the store
+holds, and each record is translated once the roots' native commits exist.
+
+**A fact keeps reachable what import brought; it brings nothing.** A copy
+holds only what the original's refs reach
+([ADR-0045](../adr/0045-build-n1-as-a-whole-content-store-with-lossless-git-import.md),
+decisions 2 and 3; [objects.md §9](../native-store/objects.md#9-the-alias-map)).
+A Git repository also answers for objects no ref reaches until it collects
+them, so its validators may find a required object, or a note's attachment,
+that the copy lacks. The copy then parks the record as `missing-object` and
+reports a `missing-referenced-object` or a `missing-attachment`, as the
+original would once it collected them. cst retains what a record requires as it
+publishes the record (ADR-0025). For records published before it did,
+`cst metadata retain --apply` on the original, before the import, keeps their
+objects. An attachment whose note holds no record needs a ref that reaches it.
 
 ### 5.6 The metadata inventory
 
@@ -570,17 +598,19 @@ Git-backed report with the same validators, over the same records:
 - **Names.** Records are reported under the current names, whichever names
   the original kept them under: a native repository has no migration window.
 - **IDs.** Each Git ID the report shows is shown as the native ID of what it
-  names, as `cst provenance` shows it; record digests are Git digests (§4.2),
-  and the lineage's ID is the original's.
+  names, as `cst provenance` shows it, or as it is when the store holds
+  nothing for it; record digests are Git digests (§4.2), and the lineage's
+  ID is the original's.
 
 ## 6. The bridge
 
-A fact's **Git record** is its record with every object ID translated back
-to the Git ID of what it names
-([commits.md §7](commits.md#7-the-git-encoding)), and its subject's Git ID is
-its attachment. It has the original record's Git digest (§4.2), though not
-its note's bytes: the canonical profile reorders members, and the bridge
-writes the note container (N6). One order is put back: a resolution's
+A fact's **Git record** is its record with every native ID its `names` list
+translated back to the Git ID of what it names
+([commits.md §7](commits.md#7-the-git-encoding)), and every other object ID
+as it is, a Git ID already (§3.2). Its subject's Git ID is its attachment. It
+has the original record's Git digest (§4.2), though not its note's bytes: the
+canonical profile reorders members, and the bridge writes the note container
+(N6). One order is put back: a resolution's
 `base`, `ours` and `theirs` stages hold their members in the order cst
 writes them, `mode`, then `blob`, then any other as the fact holds it,
 because the resolution's signature hashes each stage in the order it is

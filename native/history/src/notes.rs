@@ -3,9 +3,10 @@
 //! of its path are one note; a note that is not content gives no fact; a note
 //! that is no readable container, or one that holds no record, is one parked
 //! fact; each record is a fact when import can take it, its object IDs the
-//! native IDs of what they name; a record import cannot take is parked; and
-//! a record that repeats an earlier one's fact is parked again as a copy, so
-//! its logical ID stays conflicted.
+//! native IDs of what they name, but for one the store does not hold and the
+//! validators do not look for, which stays a Git ID (#532); a record import
+//! cannot take is parked; and a record that repeats an earlier one's fact is
+//! parked again as a copy, so its logical ID stays conflicted.
 
 use crate::action::{ActionActor, Time};
 use crate::commit::{claimed, last_line, split};
@@ -13,7 +14,7 @@ use crate::fact::{Cause, Fact, Reason};
 use crate::signature::Signature;
 use causet_model::canonical::canonical_json;
 use causet_model::json::{self, Object, Value};
-use causet_model::schemas::{canonical_schema, object_id_fields, validate_note_record, within_bound};
+use causet_model::schemas::{canonical_schema, object_id_fields, referenced_objects, validate_note_record, within_bound};
 use causet_store::id::NativeId;
 use std::collections::{HashMap, HashSet};
 
@@ -183,12 +184,27 @@ fn collect_ids(value: &Value, path: &str, fields: &HashSet<&str>, found: &mut Ve
   }
 }
 
-/// The object IDs of a record import can take (§5.2, 2), or why it cannot
-/// (§3.3), the first of these checks it fails: of a note-record family in a
-/// version this build knows and valid by its schema with its attachment;
-/// inside the canonical profile; and with its attachment and every object
-/// ID naming an object `held` says the store holds. The fact derivation and
-/// the roots both ask this, so they agree.
+/// The object-ID fields of a record whose objects must be held (§3.2): those
+/// the validators look for, and a disposition's one, `attachment`, which is
+/// no object-ID field of a note record.
+pub(crate) fn required_fields(record: &Value) -> HashSet<String> {
+  referenced_objects(Some(record)).into_iter().map(|object| object.field).chain(["attachment".to_string()]).collect()
+}
+
+/// The native ID a text at an object-ID field of a fact's record is, when
+/// the fact's `names` list it; any other text there is a Git ID kept as the
+/// original held it (§3.2). A SHA-256 Git ID is as long as a native ID, so
+/// only the names tell them apart.
+pub fn named(text: &str, names: &[NativeId]) -> Option<NativeId> {
+  NativeId::from_hex(text).filter(|id| names.contains(id))
+}
+
+/// The object IDs of a record import can take (§5.2, 2) that name an object
+/// `held` says the store holds, or why it cannot (§3.3), the first of these
+/// checks it fails: of a note-record family in a version this build knows
+/// and valid by its schema with its attachment; inside the canonical
+/// profile; and with its attachment and each object the validators look for
+/// held. The fact derivation and the roots both ask this, so they agree.
 fn acceptance(
   record: &Value,
   attachment: &str,
@@ -206,12 +222,24 @@ fn acceptance(
   if canonical_json(record).is_err() {
     return Err(Cause::NonCanonical);
   }
-  let ids = object_ids(record);
-  if held(attachment) && ids.iter().all(|(_, id)| held(id)) { Ok(ids) } else { Err(Cause::MissingObject) }
+  if !held(attachment) {
+    return Err(Cause::MissingObject);
+  }
+  let required = required_fields(record);
+  let mut ids = Vec::new();
+  for (field, id) in object_ids(record) {
+    if held(&id) {
+      ids.push((field, id));
+    } else if required.contains(&field) {
+      return Err(Cause::MissingObject);
+    }
+  }
+  Ok(ids)
 }
 
 /// The fact a record gives when import can take it, its object IDs the
-/// native IDs of what they name (§3.2), or why it cannot.
+/// native IDs of what they name (§3.2), or why it cannot: `acceptance`'s
+/// reasons, or an unheld ID a reader would take for a native one.
 fn fact_of_record(
   record: &Value,
   attachment: &str,
@@ -237,6 +265,9 @@ fn fact_of_record(
   names.push(subject);
   names.sort();
   names.dedup();
+  if object_ids(record).iter().any(|(_, id)| !natives.contains_key(id) && named(id, &names).is_some()) {
+    return Err(Cause::MissingObject);
+  }
   let fields: HashSet<String> = ids.into_iter().map(|(field, _)| field).collect();
   let translated = translate(record, "", &fields, &natives);
   // Translating swaps one ID string for another, and a valid record has a
@@ -247,11 +278,12 @@ fn fact_of_record(
 }
 
 /// A record with the object ID at each of `fields` (dotted paths, arrays
-/// not counted) replaced by the text form of the native ID of what it names.
+/// not counted) replaced by the text form of the native ID of what it names,
+/// or left as it is when `natives` has none.
 pub(crate) fn translate(value: &Value, path: &str, fields: &HashSet<String>, natives: &HashMap<String, NativeId>) -> Value {
   match value {
     Value::String(units) if fields.contains(path) => {
-      json::string(&natives[&json::lossy(units).to_ascii_lowercase()].hex())
+      natives.get(&json::lossy(units).to_ascii_lowercase()).map_or_else(|| value.clone(), |id| json::string(&id.hex()))
     }
     Value::Array(items) => Value::Array(items.iter().map(|item| translate(item, path, fields, natives)).collect()),
     Value::Object(object) => {
