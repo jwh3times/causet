@@ -1032,9 +1032,10 @@ Import also reads the history of `refs/notes/causet`, or of
 `refs/notes/vcs-lab` in a repository with only the legacy names, into the
 fact log: one entry per notes commit, each record a fact that names
 each object the store holds by its native ID, and a record it cannot take kept
-as a parked fact ([facts](docs/native-history/facts.md)). Commits a record names, such as a
-landing's absorbed commits, get native commits too. Into the fact log's
-local chain it writes the original's disputed copies under
+as a parked fact ([facts](docs/native-history/facts.md)). Commits a record
+names that the store holds, such as a landing's absorbed commits, get native
+commits too. Into the fact log's local chain it writes the original's disputed
+copies under
 `refs/causet/quarantine/` and the dispositions of its
 `causet/dispositions.json`, brought to the original's again by each import,
 so a dispute settled on the original is settled on the copy by the next
@@ -1052,8 +1053,9 @@ copy of every object in every container, and content absent by promise or by
 policy, which it reports by state rather than as corruption. It also checks
 each native commit and tag by the rules of native history, deriving an
 imported one again from its Git commit or tag, and each fact and fact-log
-entry: a fact's record must be canonical JSON of the schema it names, naming
-only objects the store holds, and each entry must keep the fact log's rules
+entry: a fact's record must be canonical JSON of the schema it names, each
+native ID in it naming an object the store holds, and each entry must keep the
+fact log's rules
 ([facts.md §8](docs/native-history/facts.md#8-verification)); and each
 operation and operation head, which must name only what the store holds
 ([operations.md §7](docs/native-history/operations.md#7-verification)).
