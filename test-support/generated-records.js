@@ -27,8 +27,8 @@
  * - **What import parks** (docs/native-history/facts.md §3.3): notes that
  *   are a tree, empty, not JSON or not a container (reason 01); a record of
  *   a version no build knows, one its schema refuses, and one whose timings
- *   hold a fraction, outside the canonical profile (02); and a record ID
- *   given twice in one note (03).
+ *   hold a fraction, outside the canonical profile (02); and a record given
+ *   two or three times in one note, whether or not import can take it (03).
  * - **Legacy names.** Now and then a history keeps all of it under the names
  *   cst used before #159: `refs/notes/vcs-lab`, `refs/vcs-lab/*`,
  *   `vcs-lab/dispositions.json` and `vcs-lab.` schema names.
@@ -730,12 +730,22 @@ export class Records {
 
   /** The records a dispute may name: each `{ attachment, record }`, one per ID. */
   local() {
+    return this.undisputed((record) => !this.unusable.has(record));
+  }
+
+  /** The records import parks (reason 02), each as `local` gives one. */
+  untaken() {
+    return this.undisputed((record) => this.unusable.has(record));
+  }
+
+  /** The records `wanted` accepts whose ID no dispute and no other record of their note holds. */
+  undisputed(wanted) {
     const disputed = new Set(this.disputes.map((dispute) => dispute.record.id));
     const found = [];
     for (const [attachment, note] of this.notes) {
       if (note.parked) continue;
       for (const record of note.records) {
-        if (record.id && !this.unusable.has(record) && !disputed.has(record.id) && !note.records.some((other) => other !== record && other.id === record.id)) {
+        if (record.id && wanted(record) && !disputed.has(record.id) && !note.records.some((other) => other !== record && other.id === record.id)) {
           found.push({ attachment, record });
         }
       }
@@ -859,16 +869,31 @@ export class Records {
     this.cases.add("parked-record");
   }
 
-  /** A record given twice in its note (reason 03), the copy now and then changed. */
-  repeat() {
-    const candidates = this.local();
+  /**
+   * One of `candidates` given again in its note (reason 03), once or, now
+   * and then or when `thrice`, twice. A copy is now and then changed, which
+   * makes it another fact with the record's ID, not a copy of it. One import
+   * cannot take is refused in every copy, as validate reports each (#568).
+   */
+  repeat(candidates, thrice = false) {
     if (candidates.length === 0) return;
     const { attachment, record } = this.random.pick(candidates);
     const note = this.notes.get(attachment);
-    note.records.push(this.random.chance(0.5) ? { ...record } : { ...record, createdAt: this.at() });
+    const untaken = this.unusable.has(record);
+    const refused = this.meant.get(`unknown ${record.id}`) ?? this.meant.get(`invalid ${record.id}`) ?? [];
+    const copies = thrice || this.random.chance(0.3) ? 2 : 1;
+    const meant = [{ code: "record-id-conflict", subject: record.id }, ...this.unused(record)];
+    for (let k = 0; k < copies; k++) {
+      const copy = thrice || this.random.chance(0.5) ? { ...record } : { ...record, createdAt: this.at() };
+      if (untaken) this.unusable.add(copy);
+      note.records.push(copy);
+      meant.push(...refused);
+    }
     this.writeNote(attachment, note);
-    this.meant.set(`repeated ${record.id}`, [{ code: "record-id-conflict", subject: record.id }, ...this.unused(record)]);
+    this.meant.set(`repeated ${record.id}`, meant);
     this.cases.add("repeated-record");
+    if (untaken) this.cases.add("repeated-record:untaken");
+    if (copies > 1) this.cases.add("repeated-record:third-copy");
   }
 
   // ----- the stages -------------------------------------------------------
@@ -904,7 +929,14 @@ export class Records {
       }
       if (want("parked-note", 0.15)) this.parkNotes(forced === "parked-note");
       if (want("parked-record", 0.15)) this.parkRecords(forced === "parked-record");
-      if (want("repeated-record", 0.1)) this.repeat();
+      if (forced === "repeated-record") {
+        // Its own history repeats a record of each kind, three times in all.
+        if (this.untaken().length === 0) this.parkRecords(true);
+        this.repeat(this.untaken(), true);
+        this.repeat(this.local(), true);
+      } else if (want("repeated-record", 0.1)) {
+        this.repeat(this.random.chance(0.5) ? this.untaken() : this.local());
+      }
       this.writeRefs();
     });
   }

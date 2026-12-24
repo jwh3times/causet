@@ -79,6 +79,8 @@ state 01:
   reason    u8              §3.3
   reason 02:
     cause   u8              why import could not take the record (§3.3)
+  reason 03:
+    copy    varint          which copy of the record it is (§3.3)
   place     bytes           where the original held it (§3.3)
   id        optional bytes  the logical ID it carries
   bytes                     the rest of the body, byte for byte
@@ -154,7 +156,7 @@ fact; import parks it (§3.3).
 | --- | --- | --- | --- | --- |
 | `01` | a note import cannot read: over the note container bounds, not JSON, or not a `causet.note/v1` container | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 | `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, requiring an object the store does not hold (§3.2), or holding an unheld object's ID that a reader would take for a native one (cause `03`) | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
-| `03` | a repeated copy: a record that gives a fact an earlier record of the same note gave | the attachment's Git ID | the record's `id` | the record's JSON text, as the note holds it |
+| `03` | a repeated copy: a record that gives what an earlier record of the same note gave, a fact or a parked fact of reason `02` | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
 | `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 
@@ -174,9 +176,16 @@ record fails, in this order (§5.2, 2):
 | `02` | `non-canonical` | the validators accept it, but it is outside the canonical profile: it holds a fraction, a number beyond 2^53 − 1, or negative zero |
 | `03` | `missing-object` | its attachment, or a required object (§3.2), is one the store does not hold; or an object ID the store holds nothing for spells a native ID in the fact's `names`, which a reader would take it for |
 
+A parked fact of reason `03` holds its **copy number**, the varint after its
+reason: which copy of the record it is, counting in the note's order from
+the one that gave the fact, which is the first. So the second copy holds `2`
+and the third `3`, and each copy is a fact of its own, though its other
+parts are the same (#568).
+
 A parked fact of reason `02` with no cause, or with cause `00` or
-`04`–`ff`, is corrupt, as an unknown reason is. A parked fact of any other
-reason holds no cause. The causes are kept in one place, `Cause` in
+`04`–`ff`, is corrupt, as an unknown reason is, and so is one of reason
+`03` with no copy number, or one below `2`. A parked fact of any other
+reason holds no cause, and none but `03` holds a copy number. The causes are kept in one place, `Cause` in
 `native/history/src/fact.rs`. The cause tells a record parked on purpose from
 an import bug: the
 original's `metadata validate` reports a missing attachment or referenced
@@ -312,9 +321,10 @@ conflicted:
   checked against them.
 
 These are the Git-backed reader's rules, `record-id-conflict` and
-`parked-record-conflict`, restated over facts. A parked fact of reason `03`
-keeps a record that one note holds twice conflicted, as the Git-backed
-reader counts every copy, though both give one fact.
+`parked-record-conflict`, restated over facts. The parked facts of reason
+`03` keep a record that one note holds more than once conflicted, and
+counted as often as the note holds it, as the Git-backed reader counts every
+copy.
 
 **Dispositions** name records by their **Git digest**: the SHA-256 of the
 record and its attachment as `native/model`'s `record_digest` writes it,
@@ -478,10 +488,13 @@ container, and no record in them is read. Each note gives facts:
    ID that spells a native ID in the fact's `names`. Otherwise it is a parked
    fact of reason `02`, whose cause is the first of those checks it fails
    (§3.3).
-3. **A record that gives a fact an earlier record of the note gave,** in
-   the same text or not, also gives a parked fact of reason `03`, so its
-   logical ID stays conflicted. A fact names its attachment, so no record of
-   another note in the tree can give it.
+3. **A record that gives what an earlier record of the note gave** gives a
+   parked fact of reason `03` instead, with its copy number (§3.3), so every
+   copy is counted and its logical ID stays conflicted. What it repeats is a
+   fact, whether or not its text is the earlier record's, or a parked fact of
+   reason `02`, which holds the text, so there the text is the same (#568).
+   Both name their attachment, so no record of another note in the tree can
+   give them.
 4. **A readable container whose `records` array is empty** is one parked fact
    of reason `05`, whether or not the store holds its attachment. No record
    stands for the note, and the Git-backed reader counts it and checks its
@@ -645,8 +658,9 @@ of `vectors` has `name`, `object` and `body` in hex, and:
   `id`, since a view is part of an operation.
 
 The facts are the record of §3.5, a record of an unknown version beside it in
-the first note, parked by reason `02` with cause `invalid`, the reviewed copy,
-and the disposition, whose digests are those of the two copies. The entries
+the first note, parked by reason `02` with cause `invalid`, the second copy
+a note holding that record twice would give, parked by reason `03`, the
+reviewed copy, and the disposition, whose digests are those of the two copies. The entries
 are the two notes commits', each committed by
 `C O Mitter <committer@example.com>` at −0700, at 1112912100 and
 1112912200, and the local chain's.

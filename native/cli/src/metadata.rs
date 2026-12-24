@@ -461,7 +461,7 @@ fn parked_because(reason: Reason) -> &'static str {
     Reason::Untaken(Cause::MissingObject) => {
       "reason 02, a record import cannot take: naming an object the store does not hold"
     }
-    Reason::Repeated => "reason 03, a repeated copy",
+    Reason::Repeated(_) => "reason 03, a repeated copy",
     Reason::Disputed => "reason 04, a disputed copy",
     Reason::Empty => "reason 05, a note container with no record",
   }
