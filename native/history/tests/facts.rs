@@ -55,7 +55,7 @@ fn id(vector: &Value) -> NativeId {
 #[test]
 fn every_fact_vector_round_trips_to_its_bytes_and_id() {
   let facts = [of_kind("fact"), of_kind("parked fact")].concat();
-  assert_eq!(facts.len(), 4);
+  assert_eq!(facts.len(), 5);
   for vector in &facts {
     let name = text(member(vector, "name"));
     let body = unhex(&text(member(vector, "body")));
@@ -138,9 +138,30 @@ fn a_parked_fact_of_reason_02_holds_its_cause_in_the_byte_after_its_reason() {
     assert_eq!(body, [&[0x01, 0x02, byte, 0x02][..], b"ab", &[0x00], b"{}"].concat(), "{cause:?}");
     assert_eq!(Fact::decode(&body), Ok(fact), "{cause:?}");
   }
-  // Every other reason carries no cause byte.
-  let repeated = Fact::Parked { reason: Reason::Repeated, place: b"ab".to_vec(), id: None, bytes: b"{}".to_vec() };
-  assert_eq!(repeated.encode(), [&[0x01, 0x03, 0x02][..], b"ab", &[0x00], b"{}"].concat());
+}
+
+#[test]
+fn a_parked_fact_of_reason_03_holds_which_copy_it_is_after_its_reason() {
+  for (copy, number) in [(2, &[0x02][..]), (3, &[0x03]), (127, &[0x7f]), (128, &[0x80, 0x01])] {
+    let fact = Fact::Parked { reason: Reason::Repeated(copy), place: b"ab".to_vec(), id: None, bytes: b"{}".to_vec() };
+    let body = fact.encode();
+    assert_eq!(body, [&[0x01, 0x03], number, &[0x02], b"ab", &[0x00], b"{}"].concat(), "{copy}");
+    assert_eq!(Fact::decode(&body).as_ref(), Ok(&fact), "{copy}");
+    assert_eq!(fact.scope(), Scope::Shared, "{copy}");
+  }
+}
+
+#[test]
+fn a_parked_fact_of_reason_03_with_no_copy_number_or_one_below_2_is_refused() {
+  // No number; then the first copy's, which gave the fact itself, and none's.
+  let missing = Fact::decode(&[0x01, 0x03]);
+  assert!(missing.as_ref().is_err_and(|why| why.contains("no copy number")), "{missing:?}");
+  for copy in [0x00, 0x01] {
+    let refused = Fact::decode(&[0x01, 0x03, copy, 0x00, 0x00]);
+    assert!(refused.as_ref().is_err_and(|why| why.contains("copy number")), "{copy:02x}: {refused:?}");
+  }
+  // 2 in two bytes, which is not minimal.
+  assert!(Fact::decode(&[0x01, 0x03, 0x82, 0x00, 0x00, 0x00]).is_err());
 }
 
 #[test]

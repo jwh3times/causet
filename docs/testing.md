@@ -537,8 +537,9 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
       JSON that is not a container (reason 01), and a note that is a tree,
       which gives no fact (§5.2); a record of a
       version no build knows, one its schema refuses, and receipts whose
-      timings hold fractions (02); and a record ID given twice in a note
-      (03);
+      timings hold fractions (02); and a record given two or three times in
+      a note, whether or not import can take it (03). The case's own history
+      repeats one of each, three times in all;
     - all of it under the names used before #159 (`refs/notes/vcs-lab`,
       `refs/vcs-lab/*`, `vcs-lab/dispositions.json` and `vcs-lab.` schema
       names): the case's own history always holds a landing, a resolution
@@ -548,8 +549,8 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     Each record kind is a case, and the receipts with fractional timings
     one too (`RECORD_CASES`). The histories of the reftable cases hold a
     landing, a resolution and disputes too, so the corpus CI checks writes
-    and validates records in reftable storage. Records never dispute or
-    repeat a record import parks already.
+    and validates records in reftable storage. No dispute is over a record
+    import parks already.
 
   As each stage ends, after any pack or prune, every ref named outside ASCII
   and every ref of a reftable history is read back from `git for-each-ref`,
@@ -588,8 +589,9 @@ CAUSET_GENERATED_HISTORIES=1000 node --test test/generated-histories.test.js
     diagnostics the generator made on purpose (`diagnostics` of its
     history): each disputed record's `parked-record-conflict`, each
     repeated ID's `record-id-conflict`, `malformed-record` for each note
-    that is a blob but no container and for the record its schema refuses,
-    `unknown-schema` for the unknown version, and `missing-resolution-record`
+    that is a blob but no container and for each copy of the record its
+    schema refuses, `unknown-schema` for each copy of the unknown version,
+    and `missing-resolution-record`
     for a resolution's ref whose record is disputed or repeated. A tree as a
     note gives none: the Git-backed reader reads no note that is not a blob.
     A history under the legacy names is validated on a copy `cst migrate`

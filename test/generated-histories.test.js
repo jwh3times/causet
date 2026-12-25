@@ -135,8 +135,8 @@ test("a seed generates the same histories every time, and another seed others", 
  * Git skips the reftable histories still checks the files histories' digest.
  */
 const CORPUS_DIGESTS = {
-  files: "251873e0752a7a61f0a1f973bc67e1b266897d2e69254b0fb978fd4dd5e87a83",
-  reftable: "beb6c4c31087b8cc0c5080da9b06fb5d1596f3eafb25c01aabc2be39320fdf84",
+  files: "7dbaa535ebe21070301cfd16a65815d7568c89a705dc4f02b0b8c9953d79a61b",
+  reftable: "c2db57dcbb40aa1f624df20ad4a82cae86b4a93184b901049b2b847e02ccc007",
 };
 
 for (const refStorage of ["files", "reftable"]) {
@@ -177,6 +177,7 @@ test("history n holds case n of the list, so a corpus of one history per case ho
   if (!REFTABLE_SKIP) {
     for (const each of ["non-utf8-symbolic-ref", "non-utf8-symbolic-chain"]) assert.ok(held.has(each), `no history holds ${each}`);
   }
+  for (const each of ["repeated-record:untaken", "repeated-record:third-copy"]) assert.ok(held.has(each), `no history holds ${each}`);
   assert.deepEqual(CASES.filter((each) => !held.has(each) && !unmade.includes(each)), []);
   assert.ok(MALFORMED.every((kind) => held.has(`malformed:${kind}`)));
 }));

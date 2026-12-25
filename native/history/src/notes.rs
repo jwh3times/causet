@@ -5,12 +5,13 @@
 //! fact; each record is a fact when import can take it, its object IDs the
 //! native IDs of what they name, but for one the store does not hold and the
 //! validators do not look for, which stays a Git ID (#532); a record import
-//! cannot take is parked; and a record that repeats an earlier one's fact is
-//! parked again as a copy, so its logical ID stays conflicted.
+//! cannot take is parked; and a record that gives what an earlier one gave, a
+//! fact or a parked one, is parked as a numbered copy, so every copy is
+//! counted and its logical ID stays conflicted (#568).
 
 use crate::action::{ActionActor, Time};
 use crate::commit::{claimed, last_line, split};
-use crate::fact::{Cause, Fact, Reason};
+use crate::fact::{Cause, Fact, Reason, SECOND_COPY};
 use crate::signature::Signature;
 use causet_model::canonical::canonical_json;
 use causet_model::json::{self, Object, Value};
@@ -56,8 +57,10 @@ pub fn combined(parts: impl IntoIterator<Item = Option<Vec<u8>>>) -> Option<Vec<
   text
 }
 
-/// The facts the notes give, in the order they first give them, each once.
-/// Each attachment has one note, the one `combined` gives. `format`
+/// The facts the notes give, in order. Each attachment has one note, the one
+/// `combined` gives, and a fact names its attachment, so only a record that
+/// repeats an earlier one of its note gives a fact again: it gives a parked
+/// copy instead, numbered so that each copy is a fact of its own. `format`
 /// is the Git algorithm's name the validators judge object IDs in, and
 /// `native` the native ID of the object a Git ID names, when the store holds
 /// one: a commit's or tag's native form where import derived one.
@@ -67,40 +70,35 @@ pub fn facts_of_notes(
   mut native: impl FnMut(&str) -> Option<NativeId>,
 ) -> Vec<Fact> {
   let mut facts: Vec<Fact> = Vec::new();
-  let mut given: HashSet<NativeId> = HashSet::new();
-  let mut give = |fact: Fact| {
-    if given.insert(fact.id()) {
-      facts.push(fact);
-      true
-    } else {
-      false
-    }
-  };
   for note in notes {
     // A note that is not content, such as a tree, gives no fact: the
     // Git-backed reader reads only blob notes (§5.2).
     let Some(bytes) = note.bytes.as_deref() else { continue };
     let place = note.attachment.as_bytes().to_vec();
     let Some(records) = records_of(bytes) else {
-      give(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes: bytes.to_vec() });
+      facts.push(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes: bytes.to_vec() });
       continue;
     };
     // No record holds an empty container's place, so a parked fact does: the
     // Git-backed reader counts the note and checks its attachment (§5.2, 4).
     if records.is_empty() {
-      give(Fact::Parked { reason: Reason::Empty, place, id: None, bytes: bytes.to_vec() });
+      facts.push(Fact::Parked { reason: Reason::Empty, place, id: None, bytes: bytes.to_vec() });
       continue;
     }
+    // How many of the note's records have given each fact, parked ones too.
+    let mut given: HashMap<NativeId, u64> = HashMap::new();
     for (record, text) in records {
-      let id = member_text(&record, "id").map(String::into_bytes);
-      let parked = match fact_of_record(&record, &note.attachment, format, &mut native) {
-        // A fact given before is a repeated copy (§5.2, 3).
-        Ok(fact) => (!give(fact)).then_some(Reason::Repeated),
-        Err(cause) => Some(Reason::Untaken(cause)),
+      let parked = |reason, bytes| Fact::Parked {
+        reason,
+        place: place.clone(),
+        id: member_text(&record, "id").map(String::into_bytes),
+        bytes,
       };
-      if let Some(reason) = parked {
-        give(Fact::Parked { reason, place: place.clone(), id, bytes: text });
-      }
+      let fact = fact_of_record(&record, &note.attachment, format, &mut native)
+        .unwrap_or_else(|cause| parked(Reason::Untaken(cause), text.clone()));
+      let copy = given.entry(fact.id()).and_modify(|copies| *copies += 1).or_insert(1);
+      // One given before is a repeated copy (§5.2, 3).
+      facts.push(if *copy < SECOND_COPY { fact } else { parked(Reason::Repeated(*copy), text) });
     }
   }
   facts

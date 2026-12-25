@@ -56,6 +56,13 @@ fn vector_id(name: &str) -> NativeId {
   NativeId::from_hex(&text(member(&vector, "id"))).unwrap()
 }
 
+/// The body of the vector of this name.
+fn vector_body(name: &str) -> Vec<u8> {
+  let vectors = vectors();
+  let vector = items(member(&vectors, "vectors")).iter().find(|vector| text(member(vector, "name")) == name);
+  unhex(&text(member(vector.unwrap_or_else(|| panic!("no vector {name}")), "body")))
+}
+
 /// The note on the example commit at the given notes commit (1 or 2).
 fn vector_note(commit: f64) -> (String, Vec<u8>) {
   let note = items(member(&vectors(), "notes"))
@@ -98,6 +105,19 @@ fn the_vectors_notes_give_the_vectors_facts() {
   assert_eq!(
     ids(&facts),
     sorted(vec![vector_id("the provenance record, replaced"), vector_id("parked: a record of an unknown version")])
+  );
+}
+
+#[test]
+fn the_repeated_copys_vector_is_what_the_untaken_record_gives_when_its_note_holds_it_again() {
+  let Fact::Parked { bytes, .. } = Fact::decode(&vector_body("parked: a record of an unknown version")).unwrap() else {
+    panic!("a parked fact");
+  };
+  let record = String::from_utf8(bytes).unwrap();
+  let note = Note { attachment: EXAMPLE_GIT.into(), bytes: Some(container(&format!("{record},{record}"))) };
+  assert_eq!(
+    ids(&facts_of_notes(&[note], "sha1", held)),
+    sorted(vec![vector_id("parked: a record of an unknown version"), vector_id("parked: a repeated copy of it")])
   );
 }
 
@@ -399,9 +419,51 @@ fn a_record_that_repeats_an_earlier_ones_fact_also_gives_a_parked_copy() {
   let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(note) }], "sha1", held);
   assert_eq!(
     parked(&facts),
-    vec![(Reason::Repeated, EXAMPLE_GIT.as_bytes().to_vec(), Some(b"prov_twice".to_vec()), again.as_bytes().to_vec())]
+    vec![(Reason::Repeated(2), EXAMPLE_GIT.as_bytes().to_vec(), Some(b"prov_twice".to_vec()), again.as_bytes().to_vec())]
   );
   assert_eq!(facts.len(), 2);
+  // A third copy, in the second's text, is a fact of its own (#568).
+  let note = container(&format!("{record},{again},{again}"));
+  let facts = facts_of_notes(&[Note { attachment: EXAMPLE_GIT.into(), bytes: Some(note) }], "sha1", held);
+  let reasons: Vec<Reason> = parked(&facts).into_iter().map(|(reason, ..)| reason).collect();
+  assert_eq!(reasons, [Reason::Repeated(2), Reason::Repeated(3)]);
+  assert_eq!(facts.len(), 3);
+  assert_eq!(ids(&facts).iter().collect::<BTreeSet<_>>().len(), 3, "each a fact of its own");
+}
+
+#[test]
+fn a_record_import_cannot_take_that_repeats_an_earlier_one_gives_a_parked_copy() {
+  let named = |id: &str| Some(id.as_bytes().to_vec());
+  let invalid = provenance("prov_untaken", EXAMPLE_GIT).replace("provenance/v1", "provenance/v9");
+  let fraction = provenance_with("prov_untaken", EXAMPLE_GIT, r#""weight":0.5"#);
+  let missing = carried_from("prov_untaken", "0123456789abcdef0123456789abcdef01234567");
+  let nameless = invalid.replace(r#""id":"prov_untaken","#, "");
+  assert_ne!(nameless, invalid);
+  let place = EXAMPLE_GIT.as_bytes().to_vec();
+  let facts_of = |records: &[&str]| {
+    let note = Note { attachment: EXAMPLE_GIT.into(), bytes: Some(container(&records.join(","))) };
+    facts_of_notes(&[note], "sha1", held)
+  };
+  for (record, cause, id) in [
+    (&invalid, Cause::Invalid, named("prov_untaken")),
+    (&fraction, Cause::NonCanonical, named("prov_untaken")),
+    (&missing, Cause::MissingObject, named("prov_untaken")),
+    (&nameless, Cause::Invalid, None),
+  ] {
+    let copy = |reason| (reason, place.clone(), id.clone(), record.clone().into_bytes());
+    assert_eq!(
+      parked(&facts_of(&[record, record, record])),
+      vec![copy(Reason::Untaken(cause)), copy(Reason::Repeated(2)), copy(Reason::Repeated(3))],
+      "{record}"
+    );
+  }
+  // The same ID in other text is another parked fact, and no copy: each
+  // text's copies are counted by themselves, in the note's order.
+  let other = invalid.replace("2005-04-07", "2006-04-07");
+  let reasons: Vec<Reason> =
+    parked(&facts_of(&[&invalid, &other, &invalid, &other])).into_iter().map(|(reason, ..)| reason).collect();
+  let untaken = Reason::Untaken(Cause::Invalid);
+  assert_eq!(reasons, [untaken, untaken, Reason::Repeated(2), Reason::Repeated(2)]);
 }
 
 #[test]

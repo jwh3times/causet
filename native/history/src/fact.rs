@@ -14,6 +14,10 @@ use causet_store::store::Store;
 /// The one family of the local chain (§3.4).
 const DISPOSITION_SCHEMA: &str = "causet.disposition/v1";
 
+/// The number of the first repeated copy (§3.3): the record that gave the
+/// fact it repeats is the first.
+pub const SECOND_COPY: u64 = 2;
+
 /// Why a fact is parked (§3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reason {
@@ -21,8 +25,9 @@ pub enum Reason {
   Unreadable,
   /// A record import cannot take, and why it could not.
   Untaken(Cause),
-  /// A record that gives a fact an earlier record of the same note gave.
-  Repeated,
+  /// A record that gives what an earlier record of the same note gave, a
+  /// fact or a parked one, and which copy of it this is, from `SECOND_COPY`.
+  Repeated(u64),
   /// A disputed copy, under `refs/causet/quarantine/`.
   Disputed,
   /// A readable note container that holds no record.
@@ -71,14 +76,14 @@ impl Reason {
     match self {
       Reason::Unreadable => 0x01,
       Reason::Untaken(_) => 0x02,
-      Reason::Repeated => 0x03,
+      Reason::Repeated(_) => 0x03,
       Reason::Disputed => 0x04,
       Reason::Empty => 0x05,
     }
   }
 
-  /// The reason a body gives, read from its reason byte and, for reason
-  /// `02`, the cause byte after it.
+  /// The reason a body gives, read from its reason byte and what follows it:
+  /// for reason `02` the cause byte, and for reason `03` the copy's number.
   fn read(reader: &mut Reader) -> Result<Reason, String> {
     Ok(match reader.u8()? {
       0x01 => Reason::Unreadable,
@@ -86,7 +91,13 @@ impl Reason {
         let code = reader.u8().map_err(|_| "a parked fact of reason 02 has no cause".to_string())?;
         Reason::Untaken(Cause::of(code)?)
       }
-      0x03 => Reason::Repeated,
+      0x03 => {
+        let copy = reader.varint().map_err(|why| format!("a parked fact of reason 03 has no copy number: {why}"))?;
+        if copy < SECOND_COPY {
+          return Err(format!("a parked fact of reason 03 has the copy number {copy}, and a repeated copy's is {SECOND_COPY} or more"));
+        }
+        Reason::Repeated(copy)
+      }
       0x04 => Reason::Disputed,
       0x05 => Reason::Empty,
       code => return Err(format!("a parked fact has the reason {code:02x}, which is not one")),
@@ -95,8 +106,10 @@ impl Reason {
 
   fn put(self, out: &mut Vec<u8>) {
     out.push(self.code());
-    if let Reason::Untaken(cause) = self {
-      out.push(cause as u8);
+    match self {
+      Reason::Untaken(cause) => out.push(cause as u8),
+      Reason::Repeated(copy) => put_varint(out, copy),
+      Reason::Unreadable | Reason::Disputed | Reason::Empty => {}
     }
   }
 }

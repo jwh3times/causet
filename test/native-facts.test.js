@@ -322,6 +322,19 @@ test("fsck finds a parked fact of reason 02 that holds no cause, or one that is 
   assert.match(found.stderr, /the fact [0-9a-f]{64}: a parked fact of reason 02 has the cause 09, which is not one/);
 });
 
+test("fsck finds a parked fact of reason 03 that holds no copy number, or one below 2", () => {
+  const history = makeHistory();
+  // State 01, reason 03, then the number: none at all, and 1, the copy that
+  // gave the fact itself. The second goes on to an empty place and no ID.
+  const numberless = Buffer.from([0x01, 0x03]);
+  const first = Buffer.from([0x01, 0x03, 0x01, 0x00, 0x00]);
+  addContainer(history.native, [{ type: TYPES.fact, body: numberless }, { type: TYPES.fact, body: first }]);
+  const found = cst(history.native, ["fsck"]);
+  assert.equal(found.status, 1);
+  assert.match(found.stderr, /the fact [0-9a-f]{64}: a parked fact of reason 03 has no copy number/);
+  assert.match(found.stderr, /the fact [0-9a-f]{64}: a parked fact of reason 03 has the copy number 1, /);
+});
+
 test("a record import cannot take is a parked fact, held and handed to no reader", () => {
   const history = makeHistory();
   const heldFacts = heldOfType(history.native, TYPES.fact).size;
@@ -404,19 +417,55 @@ function makeDisputes(format = "sha1") {
 /** A fact's body, read as facts.md §3.1 lays it out, enough to tell its kind. */
 function factOf(body) {
   const bytesAt = (at) => {
-    let length = 0;
-    let shift = 0;
-    for (;;) {
-      const byte = body[at++];
-      length += (byte & 0x7f) * 2 ** shift;
-      shift += 7;
-      if (byte < 0x80) break;
-    }
-    return [body.subarray(at, at + length), at + length];
+    const [length, start] = varintAt(body, at);
+    return [body.subarray(start, start + length), start + length];
   };
   if (body[0] === 0x00) return { state: 0, schema: bytesAt(1)[0].toString() };
-  const [place, next] = bytesAt(2);
-  return { state: 1, reason: body[1], place: place.toString(), id: body[next] === 1 ? bytesAt(next + 1)[0].toString() : null };
+  // Reason 02 holds its cause before its place, and reason 03 its copy number.
+  const reason = body[1];
+  const [copy, afterCopy] = reason === 0x03 ? varintAt(body, 2) : [null, reason === 0x02 ? 3 : 2];
+  const [place, next] = bytesAt(afterCopy);
+  return { state: 1, reason, copy, place: place.toString(), id: body[next] === 1 ? bytesAt(next + 1)[0].toString() : null };
+}
+
+/** The varint at `at`, and where it ends. */
+function varintAt(body, at) {
+  let value = 0;
+  let shift = 0;
+  for (;;) {
+    const byte = body[at++];
+    value += (byte & 0x7f) * 2 ** shift;
+    shift += 7;
+    if (byte < 0x80) return [value, at];
+  }
+}
+
+/**
+ * The facts current in a store's shared chain, by ID in order, each with its
+ * body: what its entries add and later retire (facts.md §4.1), from the
+ * first to the last. The chain must be a line, as a notes ref nobody rewrote
+ * or merged gives.
+ */
+function currentShared(store) {
+  const following = new Map();
+  for (const [id, body] of heldBodies(store, TYPES.factLogEntry)) {
+    if (body[0] !== 0x01) continue;
+    let at = 1;
+    const [parents, adds, retires] = [0, 1, 2].map(() => {
+      const [count, start] = varintAt(body, at);
+      at = start + count * 33;
+      return Array.from({ length: count }, (_, k) => body.subarray(start + k * 33 + 1, start + (k + 1) * 33).toString("hex"));
+    });
+    assert.ok(parents.length < 2 && !following.has(parents[0]), "the shared chain is a line");
+    following.set(parents[0], { id, adds, retires });
+  }
+  const current = new Set();
+  for (let entry = following.get(undefined); entry; entry = following.get(entry.id)) {
+    for (const fact of entry.retires) assert.ok(current.delete(fact), `${fact} was current when it was retired`);
+    for (const fact of entry.adds) current.add(fact);
+  }
+  const facts = heldBodies(store, TYPES.fact);
+  return new Map([...current].sort().map((id) => [id, facts.get(id)]));
 }
 
 test("import writes the local chain: a parked fact for each disputed copy, a fact for each disposition, and one entry with no parents", () => {
@@ -555,6 +604,64 @@ test("parked notes and records are reported on the native copy as the original r
     assert.ok(report.diagnostics.some((item) => item.code === "unknown-schema"));
     assert.ok(report.diagnostics.some((item) => item.code === "record-id-conflict"));
   }
+});
+
+test("every copy of a record its note repeats is counted on the native copy as on the original, whether or not import can take the record", () => {
+  const history = makeHistory();
+  const head = history.git("rev-parse", "HEAD");
+  const provenance = {
+    schema: "causet.provenance/v1", type: "provenance", id: "prov_repeated", commit: head, changeId: null, origin: "declared",
+    carriedFrom: [], actors: [{ role: "authored", actor: "A U Thor <author@example.com>" }], createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const { id, ...unnamed } = { ...provenance, schema: "causet.provenance/v9" };
+  // A record import can take, then one it cannot for each cause, and one
+  // with no ID to conflict. The exit status is the original's alone: a
+  // conflicted ID is an error, and an unknown version only a warning (#568).
+  const kinds = [
+    { name: "taken", record: provenance, status: 1 },
+    { name: "invalid", record: { ...unnamed, id }, status: 1 },
+    { name: "non-canonical", record: { ...provenance, weight: 0.5 }, status: 1 },
+    {
+      name: "missing-object", status: 1,
+      record: {
+        schema: "causet.application/v1", type: "application", id: "app_repeated", originCommit: "1".repeat(40), appliedCommit: head,
+        targetBefore: head, originChangeId: "ch_x", appliedChangeId: "ch_x", relation: "causal",
+      },
+    },
+    { name: "no ID", record: unnamed, status: 0 },
+  ];
+  const validate = ["metadata", "validate", "--json"];
+  for (const [k, { name, record, status }] of kinds.entries()) {
+    // Copies come and go with the note: the second import adds one, and the
+    // third retires it.
+    for (const [step, copies] of [2, 3, 2].entries()) {
+      const where = `${name}, ${copies} copies`;
+      noteAndImport(history, head, `${JSON.stringify({ schema: "causet.note/v1", records: Array(copies).fill(record) })}\n`);
+      const translate = translator(history);
+      for (const args of [["metadata", "status", "--json"], validate]) {
+        const { expected, answered } = bothWithStatus(history, translate, args);
+        assert.deepEqual(JSON.parse(answered), asCopy(JSON.parse(expected), history), `${where}: ${args.join(" ")}`);
+      }
+      const answered = cstWithoutGit(history.native, validate);
+      const report = JSON.parse(answered.stdout);
+      const noted = report.scopes.sharedPortable.notes.records.filter((each) => each.attachment === translate(head));
+      assert.equal(noted.length, copies, where);
+      assert.equal(answered.status, status, where);
+      const conflicts = report.diagnostics.filter((item) => item.code === "record-id-conflict").map((item) => item.subject);
+      assert.deepEqual(conflicts, record.id ? [record.id] : [], where);
+      // The copies after the first are numbered in turn, and a fresh import
+      // leaves the same facts current as the incremental ones did.
+      const current = currentShared(history.native);
+      const numbers = [...current.values()].map(factOf).filter((fact) => fact.reason === 0x03 && fact.place === head).map((fact) => fact.copy);
+      assert.deepEqual(numbers.sort(), copies === 3 ? [2, 3] : [2], where);
+      const fresh = `fresh-${k}-${step}`;
+      const imported = cst(history.root, ["import", "source", fresh]);
+      assert.equal(imported.status, 0, imported.stderr);
+      assert.deepEqual([...currentShared(path.join(history.root, fresh)).keys()], [...current.keys()], `${where}: a fresh import`);
+    }
+  }
+  const checked = cst(history.native, ["fsck"]);
+  assert.equal(checked.status, 0, checked.stderr);
 });
 
 test("a note path holding no regular file, a tree or a symbolic link, gives no fact, so the copy reports it as the original does, while an empty note is still reported", () => {
