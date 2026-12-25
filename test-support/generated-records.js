@@ -167,8 +167,9 @@ export class Records {
     this.provenance = new Map();
     this.disputes = [];
     this.dispositions = [];
-    // The records written for import to park, which nothing disputes.
-    this.unusable = new Set();
+    // The records written for import to park, which nothing disputes, each
+    // with the diagnostics `cst metadata validate` reports for one copy.
+    this.unusable = new Map();
     // What `cst metadata validate` reports on purpose, by a key a later
     // stage may take it back by.
     this.meant = new Map();
@@ -590,7 +591,7 @@ export class Records {
     for (const application of applications) {
       this.carry(application.appliedCommit, [application.originCommit], application.appliedChangeId);
     }
-    if (fractional) this.unusable.add(receipt);
+    if (fractional) this.unusable.set(receipt, []);
     this.publish(applications.at(-1).appliedCommit, receipt);
   }
 
@@ -851,9 +852,7 @@ export class Records {
         schema: this.schema("landing", 9), type: "landing", id: this.id("land"), mode: "compact", landingCommit: attachment,
         createdAt: this.at(),
       };
-      this.unusable.add(record);
-      this.publish(attachment, record);
-      this.meant.set(`unknown ${record.id}`, [{ code: "unknown-schema", subject: record.id }]);
+      this.refuse(attachment, record, "unknown-schema");
       this.cases.add("parked-record:unknown-version");
     }
     if (all || this.random.chance(0.5)) {
@@ -861,38 +860,47 @@ export class Records {
         schema: this.schema("provenance", 1), type: "provenance", id: this.id("prov"), commit: attachment, changeId: null,
         actors: [], origin: "declared", carriedFrom: [], createdAt: this.at(),
       };
-      this.unusable.add(record);
-      this.publish(attachment, record);
-      this.meant.set(`invalid ${record.id}`, [{ code: "malformed-record", subject: record.id }]);
+      this.refuse(attachment, record, "malformed-record");
       this.cases.add("parked-record:invalid");
     }
     this.cases.add("parked-record");
   }
 
+  /** Publishes a record import cannot take, which `cst metadata validate` reports with `code`. */
+  refuse(attachment, record, code) {
+    const refused = [{ code, subject: record.id }];
+    this.unusable.set(record, refused);
+    this.publish(attachment, record);
+    this.meant.set(`refused ${record.id}`, refused);
+  }
+
   /**
    * One of `candidates` given again in its note (reason 03), once or, now
-   * and then or when `thrice`, twice. A copy is now and then changed, which
-   * makes it another fact with the record's ID, not a copy of it. One import
-   * cannot take is refused in every copy, as validate reports each (#568).
+   * and then, twice. A copy is now and then changed, which makes it another
+   * fact with the record's ID, not a copy of it. With `exactlyThrice`, the
+   * note holds the record three times in all, and no copy is changed. One
+   * import cannot take is refused in every copy, as validate reports each
+   * (#568).
    */
-  repeat(candidates, thrice = false) {
+  repeat(candidates, exactlyThrice = false) {
     if (candidates.length === 0) return;
     const { attachment, record } = this.random.pick(candidates);
     const note = this.notes.get(attachment);
-    const untaken = this.unusable.has(record);
-    const refused = this.meant.get(`unknown ${record.id}`) ?? this.meant.get(`invalid ${record.id}`) ?? [];
-    const copies = thrice || this.random.chance(0.3) ? 2 : 1;
+    const refused = this.unusable.get(record);
+    const copies = exactlyThrice || this.random.chance(0.3) ? 2 : 1;
     const meant = [{ code: "record-id-conflict", subject: record.id }, ...this.unused(record)];
     for (let k = 0; k < copies; k++) {
-      const copy = thrice || this.random.chance(0.5) ? { ...record } : { ...record, createdAt: this.at() };
-      if (untaken) this.unusable.add(copy);
+      const copy = exactlyThrice || this.random.chance(0.5) ? { ...record } : { ...record, createdAt: this.at() };
       note.records.push(copy);
-      meant.push(...refused);
+      if (refused) {
+        this.unusable.set(copy, refused);
+        meant.push(...refused);
+      }
     }
     this.writeNote(attachment, note);
     this.meant.set(`repeated ${record.id}`, meant);
     this.cases.add("repeated-record");
-    if (untaken) this.cases.add("repeated-record:untaken");
+    if (refused) this.cases.add("repeated-record:untaken");
     if (copies > 1) this.cases.add("repeated-record:third-copy");
   }
 

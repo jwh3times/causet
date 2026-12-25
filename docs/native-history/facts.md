@@ -312,13 +312,13 @@ conflicted:
   Git IDs, never native ones. A check that reads a ref or a retention
   commit, such as a resolution's, reads the snapshot and the objects it
   names.
-- **A logical ID is conflicted** when, among the facts current in the
-  shared chain, two of state `00` carry it, or one does and a parked fact of
-  reason `02` or `03` does; or when a parked fact of reason `04` current in
-  the local chain carries it (ADR-0047, decision 7; ADR-0030). Every copy is
-  then unused until the dispute is settled. A logical ID is the record's
-  `id` member, across the note-record families; dispositions are not
-  checked against them.
+- **A logical ID is conflicted** when two or more facts current in the
+  shared chain carry it, each of state `00` or parked for reason `02` or
+  `03`; or when a parked fact of reason `04` current in the local chain
+  carries it (ADR-0047, decision 7; ADR-0030). Every copy is then unused
+  until the dispute is settled. A logical ID is the record's `id` member,
+  across the note-record families; dispositions are not checked against
+  them.
 
 These are the Git-backed reader's rules, `record-id-conflict` and
 `parked-record-conflict`, restated over facts. The parked facts of reason

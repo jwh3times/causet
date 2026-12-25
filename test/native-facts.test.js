@@ -417,19 +417,55 @@ function makeDisputes(format = "sha1") {
 /** A fact's body, read as facts.md §3.1 lays it out, enough to tell its kind. */
 function factOf(body) {
   const bytesAt = (at) => {
-    let length = 0;
-    let shift = 0;
-    for (;;) {
-      const byte = body[at++];
-      length += (byte & 0x7f) * 2 ** shift;
-      shift += 7;
-      if (byte < 0x80) break;
-    }
-    return [body.subarray(at, at + length), at + length];
+    const [length, start] = varintAt(body, at);
+    return [body.subarray(start, start + length), start + length];
   };
   if (body[0] === 0x00) return { state: 0, schema: bytesAt(1)[0].toString() };
-  const [place, next] = bytesAt(2);
-  return { state: 1, reason: body[1], place: place.toString(), id: body[next] === 1 ? bytesAt(next + 1)[0].toString() : null };
+  // Reason 02 holds its cause before its place, and reason 03 its copy number.
+  const reason = body[1];
+  const [copy, afterCopy] = reason === 0x03 ? varintAt(body, 2) : [null, reason === 0x02 ? 3 : 2];
+  const [place, next] = bytesAt(afterCopy);
+  return { state: 1, reason, copy, place: place.toString(), id: body[next] === 1 ? bytesAt(next + 1)[0].toString() : null };
+}
+
+/** The varint at `at`, and where it ends. */
+function varintAt(body, at) {
+  let value = 0;
+  let shift = 0;
+  for (;;) {
+    const byte = body[at++];
+    value += (byte & 0x7f) * 2 ** shift;
+    shift += 7;
+    if (byte < 0x80) return [value, at];
+  }
+}
+
+/**
+ * The facts current in a store's shared chain, by ID in order, each with its
+ * body: what its entries add and later retire (facts.md §4.1), from the
+ * first to the last. The chain must be a line, as a notes ref nobody rewrote
+ * or merged gives.
+ */
+function currentShared(store) {
+  const following = new Map();
+  for (const [id, body] of heldBodies(store, TYPES.factLogEntry)) {
+    if (body[0] !== 0x01) continue;
+    let at = 1;
+    const [parents, adds, retires] = [0, 1, 2].map(() => {
+      const [count, start] = varintAt(body, at);
+      at = start + count * 33;
+      return Array.from({ length: count }, (_, k) => body.subarray(start + k * 33 + 1, start + (k + 1) * 33).toString("hex"));
+    });
+    assert.ok(parents.length < 2 && !following.has(parents[0]), "the shared chain is a line");
+    following.set(parents[0], { id, adds, retires });
+  }
+  const current = new Set();
+  for (let entry = following.get(undefined); entry; entry = following.get(entry.id)) {
+    for (const fact of entry.retires) assert.ok(current.delete(fact), `${fact} was current when it was retired`);
+    for (const fact of entry.adds) current.add(fact);
+  }
+  const facts = heldBodies(store, TYPES.fact);
+  return new Map([...current].sort().map((id) => [id, facts.get(id)]));
 }
 
 test("import writes the local chain: a parked fact for each disputed copy, a fact for each disposition, and one entry with no parents", () => {
@@ -595,9 +631,10 @@ test("every copy of a record its note repeats is counted on the native copy as o
     { name: "no ID", record: unnamed, status: 0 },
   ];
   const validate = ["metadata", "validate", "--json"];
-  for (const { name, record, status } of kinds) {
-    // Copies come and go with the note, so the later import retires one.
-    for (const copies of [3, 2]) {
+  for (const [k, { name, record, status }] of kinds.entries()) {
+    // Copies come and go with the note: the second import adds one, and the
+    // third retires it.
+    for (const [step, copies] of [2, 3, 2].entries()) {
       const where = `${name}, ${copies} copies`;
       noteAndImport(history, head, `${JSON.stringify({ schema: "causet.note/v1", records: Array(copies).fill(record) })}\n`);
       const translate = translator(history);
@@ -612,17 +649,16 @@ test("every copy of a record its note repeats is counted on the native copy as o
       assert.equal(answered.status, status, where);
       const conflicts = report.diagnostics.filter((item) => item.code === "record-id-conflict").map((item) => item.subject);
       assert.deepEqual(conflicts, record.id ? [record.id] : [], where);
+      // The copies after the first are numbered in turn, and a fresh import
+      // leaves the same facts current as the incremental ones did.
+      const current = currentShared(history.native);
+      const numbers = [...current.values()].map(factOf).filter((fact) => fact.reason === 0x03 && fact.place === head).map((fact) => fact.copy);
+      assert.deepEqual(numbers.sort(), copies === 3 ? [2, 3] : [2], where);
+      const fresh = `fresh-${k}-${step}`;
+      const imported = cst(history.root, ["import", "source", fresh]);
+      assert.equal(imported.status, 0, imported.stderr);
+      assert.deepEqual([...currentShared(path.join(history.root, fresh)).keys()], [...current.keys()], `${where}: a fresh import`);
     }
-    // A fresh import gives what the incremental ones left current.
-    const fresh = `fresh-${kinds.findIndex((each) => each.name === name)}`;
-    const imported = cst(history.root, ["import", "source", fresh]);
-    assert.equal(imported.status, 0, imported.stderr);
-    const reported = (copy) => {
-      const report = JSON.parse(cstWithoutGit(path.join(history.root, copy), validate).stdout);
-      delete report.repository.root;
-      return report;
-    };
-    assert.deepEqual(reported(fresh), reported("native"), `${name}: a fresh import`);
   }
   const checked = cst(history.native, ["fsck"]);
   assert.equal(checked.status, 0, checked.stderr);

@@ -94,7 +94,7 @@ impl Reason {
       0x03 => {
         let copy = reader.varint().map_err(|why| format!("a parked fact of reason 03 has no copy number: {why}"))?;
         if copy < SECOND_COPY {
-          return Err(format!("a parked fact of reason 03 has the copy number {copy}, and a repeated copy's is 2 or more"));
+          return Err(format!("a parked fact of reason 03 has the copy number {copy}, and a repeated copy's is {SECOND_COPY} or more"));
         }
         Reason::Repeated(copy)
       }
