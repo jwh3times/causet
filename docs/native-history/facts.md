@@ -413,6 +413,16 @@ of a commit.
   exchanged, and nothing exchanged may reach the operation log
   ([operations.md §7](operations.md#7-verification)). Any other object that
   is not a commit is refused (`not-found`).
+- **A note import cannot read.** A commit may hold a current parked fact of
+  reason `01` (§3.3), the note its original has there. Both commands are
+  refused where the Git-backed `cst provenance declare` refuses to write the
+  record into that note, with its code: `wrong-record-family` for a note that
+  is JSON but no `causet.note/v1` container, and `resource-bound-exceeded`
+  for one that is over a note container bound, or that the record would take
+  over it. This refusal comes after `already-exists`. Beside a note that is
+  not JSON, or is only whitespace, the fact is recorded as beside no note: it
+  retires nothing, and the inventory (§5.6) and the bridge (§6) join the two
+  (#566).
 - **Output:** the document the Git-backed `cst provenance declare` prints,
   `commit`, `changeId` and `provenance`, its IDs native, with `operation`,
   the ID of the operation written. A refusal under `--json` is the failure
@@ -594,6 +604,13 @@ Git-backed report with the same validators, over the same records:
   natively (§4.4), the empty container is not counted beside the record's, as
   the Git-backed command writes the record into that note. It raises no
   `parked-fact` warning, since it holds no record a reader could use. A
+  parked fact of reason `01` that is not JSON joins the record's container in
+  the same way, as the record the Git-backed command makes of it,
+  `{"type":"legacy-note","text":…}`, before the others: its text is the note's
+  bytes decoded as UTF-8, with replacement, and trimmed, and a note that is
+  only whitespace adds no record. One the Git-backed command refuses to write
+  into (§4.4) stays a note of its own beside the record's. That happens only
+  when the record was there first, or an earlier build recorded it (#566). A
   parked fact of reason `02` or `03`
   that the validators accept, such as a record holding a fraction, is
   reported unused with a `parked-fact` warning naming its reason, since no
@@ -641,7 +658,9 @@ written, outside the profile
 So every resolution cst wrote validates on the copy as on the original
 (#428). A record written by hand in another order may validate on the
 original and not on the copy, which cannot know the order its note held. A
-parked fact crosses back as its bytes, at its place. So a fact crosses as
+parked fact crosses back as its bytes, at its place, but for one of reason
+`01` that is not JSON whose attachment has a record too: it crosses as the
+`legacy-note` record §5.6 gives, in that record's note. So a fact crosses as
 its record in a note, IDs translated (ADR-0047, Constraints).
 
 ## 7. Reference vectors

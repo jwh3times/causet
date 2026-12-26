@@ -17,6 +17,8 @@ use crate::metadata::{Diagnostics, Inventory, metadata_with, report_of, snapshot
 use crate::native::{print, report};
 use crate::native_facts::current;
 use crate::native_revision::{Object as Kind, Repository};
+use crate::notes::blob_text;
+use crate::notes_write::{Disposition, classify_note_text};
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
 use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
@@ -147,12 +149,14 @@ impl<'a> NativeInventory<'a> {
 
   /// The shared chain's current facts as note containers (facts.md §6): one
   /// for each attachment, holding its records' Git records and its parked
-  /// records' bytes, one for each note import could not read, and an empty
-  /// container as its note held it, where its attachment has no record: a
-  /// fact recorded natively since joins that note, as it would in Git.
+  /// records' bytes, and, where its attachment has no record, a note import
+  /// could not read and an empty container, each as its note held it. A fact
+  /// recorded natively since joins that note, as it would in Git
+  /// (`joined`).
   fn read_shared(&mut self) -> GitResult<()> {
     let mut records: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut empty: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut unreadable: Vec<(String, NativeId, Vec<u8>)> = Vec::new();
     for (id, fact) in current(self.repository, Scope::Shared)? {
       match fact {
         Fact::Record { subject: Some(subject), record, names, .. } => {
@@ -163,7 +167,7 @@ impl<'a> NativeInventory<'a> {
         // A record no note held is not in a note container.
         Fact::Record { subject: None, .. } => {}
         Fact::Parked { reason: Reason::Unreadable, place, bytes, .. } => {
-          self.containers.push(Container { target: lossy(&place), id: id.hex(), bytes: Some(bytes) });
+          unreadable.push((lossy(&place), id, bytes));
         }
         Fact::Parked { reason: Reason::Empty, place, bytes, .. } => {
           empty.insert(lossy(&place), bytes);
@@ -175,6 +179,14 @@ impl<'a> NativeInventory<'a> {
           }
           records.entry(place).or_default().push(lossy(&bytes));
         }
+      }
+    }
+    for (attachment, id, bytes) in unreadable {
+      match records.get_mut(&attachment).and_then(|texts| Some((texts, joined(&bytes)?))) {
+        Some((texts, held)) => {
+          texts.splice(0..0, held);
+        }
+        None => self.containers.push(Container { target: attachment, id: id.hex(), bytes: Some(bytes) }),
       }
     }
     for (attachment, bytes) in empty {
@@ -359,6 +371,19 @@ impl<'a> NativeInventory<'a> {
       }
       other => other,
     })
+  }
+}
+
+/// The JSON text of each record a note import could not read gives the note a
+/// record is written into, as the Git-backed rewrite makes them (facts.md
+/// §5.6): a `legacy-note` holding text that is not JSON, and none for text
+/// that is only whitespace. `None` for a note Git-backed cst refuses to
+/// write into, which no record joins.
+fn joined(note: &[u8]) -> Option<Vec<String>> {
+  let (container, disposition) = classify_note_text(&blob_text(note));
+  match (disposition, container.get("records")) {
+    (Disposition::Empty | Disposition::Legacy, Some(Value::Array(records))) => Some(records.iter().map(json::stringify).collect()),
+    _ => None,
   }
 }
 

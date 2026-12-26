@@ -202,7 +202,7 @@ pub fn with_notes_lock<T>(cwd: &str, action: impl FnOnce() -> GitResult<T>) -> G
 // Note containers
 // ---------------------------------------------------------------------------
 
-enum Disposition {
+pub(crate) enum Disposition {
   Empty,
   Oversize,
   Legacy,
@@ -217,8 +217,9 @@ fn empty_note() -> Object {
   note
 }
 
-/// `classifyNoteText(text)`.
-fn classify_note_text(text: &str) -> (Object, Disposition) {
+/// `classifyNoteText(text)`: the container a rewrite of a note starts from,
+/// and what the note's text is.
+pub(crate) fn classify_note_text(text: &str) -> (Object, Disposition) {
   if text.is_empty() {
     return (empty_note(), Disposition::Empty);
   }
@@ -686,6 +687,71 @@ pub fn replace_note_record(commit: &str, record_id: &str, replacement: &Value, c
   )
 }
 
+/// The container a rewrite of the note on `commit` that holds `text` makes,
+/// its records what `transform` makes of the note's, or why cst refuses to
+/// rewrite that note: it is JSON but no container, or it is over a container
+/// bound, before the rewrite or after it. A native repository asks it too,
+/// so that a fact is recorded beside a note import could not read only where
+/// the record could be written into that note (facts.md §4.4). `foreign` is
+/// what a refusal of a note that is no container adds.
+pub(crate) fn rewritten_note(
+  commit: &str,
+  text: &str,
+  transform: impl FnOnce(Vec<Value>) -> GitResult<Vec<Value>>,
+  foreign: impl FnOnce() -> String,
+) -> GitResult<Object> {
+  let (mut note, disposition) = classify_note_text(text);
+  match disposition {
+    Disposition::Foreign => {
+      return Err(
+        GitError::new(
+          "wrong-record-family",
+          format!("The note on '{commit}' is not a {NOTE_SCHEMA} container."),
+        )
+        .details(foreign()),
+      );
+    }
+    Disposition::Oversize => {
+      return Err(
+        GitError::new(
+          "resource-bound-exceeded",
+          format!("The note on '{commit}' exceeds a published note-container resource bound."),
+        )
+        .details(format!(
+          "Notes are limited to {} bytes and {} records; see docs/schemas/compatibility.md.",
+          bound("noteContainerBytes"),
+          bound("noteContainerRecords")
+        )),
+      );
+    }
+    Disposition::Empty | Disposition::Legacy | Disposition::Accept => {}
+  }
+  let records = match note.get("records") {
+    Some(Value::Array(records)) => records.clone(),
+    _ => Vec::new(),
+  };
+  let records = transform(records)?;
+  let count = records.len();
+  note.set("records", Value::Array(records));
+  if !within_bound("noteContainerRecords", count as u64) {
+    return Err(GitError::new(
+      "resource-bound-exceeded",
+      format!(
+        "The note on '{commit}' would exceed the noteContainerRecords bound of {}.",
+        bound("noteContainerRecords")
+      ),
+    ));
+  }
+  let bytes = stringify_pretty(&Value::Object(note.clone())).len() + 1;
+  if !within_bound("noteContainerBytes", bytes as u64) {
+    return Err(GitError::new(
+      "resource-bound-exceeded",
+      "The resulting note exceeds the noteContainerBytes bound.",
+    ));
+  }
+  Ok(note)
+}
+
 /// `rewriteNote(commit, transform, retain, cwd, options)`: the one path that
 /// rewrites a note container, under the notes lock, failing closed on a
 /// container it could not fully read.
@@ -702,58 +768,12 @@ fn rewrite_note(
     let previous_notes = engine::ref_target(repository.notes_ref, cwd)?;
     let previous_retention = engine::ref_target(&retention, cwd)?;
     let note_text = engine::read_note_text(repository.notes_name, commit, cwd)?.unwrap_or_default();
-    let (mut note, disposition) = classify_note_text(&note_text);
-    match disposition {
-      Disposition::Foreign => {
-        return Err(
-          GitError::new(
-            "wrong-record-family",
-            format!("The note on '{commit}' is not a {NOTE_SCHEMA} container."),
-          )
-          .details(format!(
-            "causet will not overwrite a note container it cannot read. Inspect it with: git notes --ref={} show {commit}",
-            repository.notes_name
-          )),
-        );
-      }
-      Disposition::Oversize => {
-        return Err(
-          GitError::new(
-            "resource-bound-exceeded",
-            format!("The note on '{commit}' exceeds a published note-container resource bound."),
-          )
-          .details(format!(
-            "Notes are limited to {} bytes and {} records; see docs/schemas/compatibility.md.",
-            bound("noteContainerBytes"),
-            bound("noteContainerRecords")
-          )),
-        );
-      }
-      Disposition::Empty | Disposition::Legacy | Disposition::Accept => {}
-    }
-    let records = match note.get("records") {
-      Some(Value::Array(records)) => records.clone(),
-      _ => Vec::new(),
-    };
-    let records = transform(records)?;
-    let count = records.len();
-    note.set("records", Value::Array(records));
-    if !within_bound("noteContainerRecords", count as u64) {
-      return Err(GitError::new(
-        "resource-bound-exceeded",
-        format!(
-          "The note on '{commit}' would exceed the noteContainerRecords bound of {}.",
-          bound("noteContainerRecords")
-        ),
-      ));
-    }
-    let bytes = stringify_pretty(&Value::Object(note.clone())).len() + 1;
-    if !within_bound("noteContainerBytes", bytes as u64) {
-      return Err(GitError::new(
-        "resource-bound-exceeded",
-        "The resulting note exceeds the noteContainerBytes bound.",
-      ));
-    }
+    let note = rewritten_note(commit, &note_text, transform, || {
+      format!(
+        "causet will not overwrite a note container it cannot read. Inspect it with: git notes --ref={} show {commit}",
+        repository.notes_name
+      )
+    })?;
     let entries: Vec<(String, Value)> = retain.iter().map(|item| (commit.to_string(), item.clone())).collect();
     let dependencies = record_dependencies(&entries, cwd, true)?;
     host::gate_point("notes:after-read");

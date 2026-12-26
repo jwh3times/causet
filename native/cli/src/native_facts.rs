@@ -22,14 +22,15 @@ use crate::native_log;
 use crate::native_operations::{self, ActorOptions};
 use crate::native_repository::bytes_of;
 use crate::native_revision::{Namer, Repository};
-use crate::notes::NOTE_SCHEMA;
+use crate::notes::{NOTE_SCHEMA, blob_text};
+use crate::notes_write::rewritten_note;
 use crate::parsed::Parsed;
 use crate::provenance::{CommitReads, PROVENANCE_SCHEMA};
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
 use causet_history::action::ActionActor;
 use causet_history::catalog::Catalogs;
-use causet_history::fact::Fact;
+use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::{self, Entry, Scope};
 use causet_import::store_error;
 use causet_model::canonical::canonical_json;
@@ -266,12 +267,52 @@ fn change_of(repository: &Repository, commit: &NativeId) -> GitResult<Option<Str
   Ok(commits.by_id.get(commit).and_then(|found| found.change_id.clone()))
 }
 
+/// Refuses to record `record` on `commit` beside a note import could not read
+/// that Git-backed cst would refuse to write the record into, with the same
+/// code (facts.md §4.4, #566): JSON that is no note container, or a note over
+/// a container bound, or one the record would take over it.
+fn refuse_beside_unwritable(repository: &Repository, commit: &NativeId, record: &Value) -> GitResult<()> {
+  // A note is on a Git object, so a commit with no Git ID has none.
+  let git = match repository.git_id(commit) {
+    Ok(id) => id,
+    Err(error) if error.code == "not-found" => return Ok(()),
+    Err(error) => return Err(error),
+  };
+  let catalogs = Catalogs::of(&repository.store, &repository.view.heads());
+  for id in catalogs.facts_parked_at(git.as_bytes()).map_err(store_error)? {
+    let Fact::Parked { reason: Reason::Unreadable, bytes, .. } = Fact::read(&repository.store, &id).map_err(store_error)? else {
+      continue;
+    };
+    // The record as Git holds it, so that the bound measures what the
+    // Git-backed command would write.
+    let mut held = record.clone();
+    if let Value::Object(members) = &mut held {
+      members.set("commit", json::string(&git));
+    }
+    rewritten_note(
+      &commit.hex(),
+      &blob_text(&bytes),
+      |mut records| {
+        records.push(held);
+        Ok(records)
+      },
+      || {
+        format!(
+          "causet records nothing beside a note it cannot read. Inspect it with 'cst metadata validate'; to record provenance on this commit, repair the note on '{git}' in the Git repository this one was imported from, and import it again."
+        )
+      },
+    )?;
+  }
+  Ok(())
+}
+
 /// Records `record`, a provenance record attached to `commit`, as a fact
 /// the actor recorded (facts.md §4.4): the fact, one shared entry that adds
 /// it and follows the shared heads, and one operation whose view names
 /// that entry as the shared head, all in one container. What the command
 /// prints: the declaration's document, as the Git-backed command prints
-/// it, with the operation's ID.
+/// it, with the operation's ID. Beside a note the Git-backed command would
+/// not write into, it is refused before anything is written.
 fn record_fact(
   repository: &Repository,
   actor: ActionActor,
@@ -279,6 +320,7 @@ fn record_fact(
   commit: NativeId,
   record: Value,
 ) -> GitResult<Value> {
+  refuse_beside_unwritable(repository, &commit, &record)?;
   let text = canonical_json(&record)
     .map_err(|error| GitError::new("internal-invariant", format!("a provenance record cst wrote is not canonical JSON: {error:?}")))?;
   let fact = Fact::Record {

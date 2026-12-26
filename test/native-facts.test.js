@@ -934,6 +934,153 @@ for (const format of ["sha1", "sha256"]) {
 }
 
 /**
+ * Notes import cannot read (facts.md §3.3, reason 01) and two controls it can,
+ * each with the code the Git-backed `cst provenance declare` refuses it with,
+ * or `null` where it writes the record beside what the note held (#566).
+ */
+const UNREADABLE_CASES = [
+  ["an empty container, the control", EMPTY_CONTAINER, null],
+  ["not JSON", "junk\n", null],
+  ["not JSON, with whitespace around it", " \n\t two  words\r\n\n", null],
+  ["not JSON and not UTF-8", Buffer.from([0x20, 0x6a, 0xff, 0xc3, 0x0a]), null],
+  ["no text", "", null],
+  ["only whitespace", " \n", null],
+  ["a JSON array", "[1]", "wrong-record-family"],
+  ["a JSON object with no schema", '{"a":1}', "wrong-record-family"],
+  ["a container of another schema", '{"schema":"other.note/v1","records":[]}', "wrong-record-family"],
+  ["a container of a later version", '{"schema":"causet.note/v2","records":[]}', "wrong-record-family"],
+  ["a container over the record bound", JSON.stringify({ schema: "causet.note/v1", records: Array(4097).fill(0) }), "resource-bound-exceeded"],
+  ["text over the byte bound", "x".repeat(8388609), "resource-bound-exceeded"],
+  // Each control character is six bytes of JSON, so the note this makes is
+  // over the byte bound though its text is not.
+  ["text whose record would be over the byte bound", "\u0001".repeat(1500000), "resource-bound-exceeded"],
+];
+
+/** Each case's note on a commit of its own, and that commit. */
+function makeUnreadable(format) {
+  const history = makeSpelledNotes(format, UNREADABLE_CASES.length, (commits) => UNREADABLE_CASES.map(([, text], k) => [commits[k], text]));
+  return { ...history, commits: history.git("rev-list", "--reverse", "main").split("\n") };
+}
+
+/**
+ * A `metadata` report whose records of `ids`, one for each side's own
+ * declaration, which differ in ID, time and so digest, are alike: each ID the
+ * place it has in `ids`, and no digest. Lists are in order of their text.
+ */
+function withoutOwn(report, ids) {
+  const text = [...ids].reduce((all, [id, place]) => all.replaceAll(id, `declared ${place}`), JSON.stringify(report));
+  const alike = (value) => {
+    if (Array.isArray(value)) return value.map(alike).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    if (value === null || typeof value !== "object") return value;
+    const own = typeof value.id === "string" && value.id.startsWith("declared ");
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !(own && key === "digest")).map(([key, item]) => [key, alike(item)]));
+  };
+  return alike(JSON.parse(text));
+}
+
+for (const format of ["sha1", "sha256"]) {
+  test(`provenance recorded beside a note import cannot read is written or refused, and then reported, on the copy as on the original (${format})`, () => {
+    const history = makeUnreadable(format);
+    const translate = translator(history);
+    const own = { original: new Map(), copy: new Map() };
+    const agree = (when) => {
+      for (const args of [["metadata", "status", "--json"], ["metadata", "validate", "--json"], ["metadata", "validate", "--strict", "--json"]]) {
+        const { expected, answered } = bothWithStatus(history, translate, args);
+        assert.deepEqual(
+          withoutOwn(JSON.parse(answered), own.copy),
+          withoutOwn(asCopy(JSON.parse(expected), history), own.original),
+          `${args.join(" ")} ${when}`,
+        );
+      }
+      return JSON.parse(cst(history.native, ["metadata", "validate", "--json"]).stdout);
+    };
+    const before = agree("before");
+    const written = () => [TYPES.fact, TYPES.factLogEntry, TYPES.operation].map((type) => heldBodies(history.native, type).size);
+
+    const declare = (commit) => ["provenance", "declare", commit, "--generated-by", "example-model", "--json"];
+    for (const [k, [name, , code]] of UNREADABLE_CASES.entries()) {
+      const commit = history.commits[k];
+      const native = translate(commit);
+      const expected = cst(history.repo, declare(commit), {});
+      const held = written();
+      const answered = cstWithoutGit(history.native, [...declare(native), "--actor", "C O Mitter"]);
+      const [original, copy] = [JSON.parse(expected.stdout), JSON.parse(answered.stdout)];
+      assert.equal(answered.status, expected.status, `${name}: ${answered.stdout}`);
+      if (code === null) {
+        assert.equal(expected.status, 0, `${name}: ${expected.stdout}`);
+        own.original.set(original.provenance.id, k);
+        own.copy.set(copy.provenance.id, k);
+        continue;
+      }
+      assert.equal(original.code, code, name);
+      assert.equal(copy.code, code, name);
+      assert.equal(copy.message, translate(original.message), name);
+      assert.doesNotMatch(copy.details, /git notes/, `${name}: no Git command inspects a native repository`);
+      const reviewed = cstWithoutGit(history.native, ["provenance", "review", native, "--actor", "R E Viewer", "--json"]);
+      assert.equal(reviewed.status, 1, name);
+      assert.equal(JSON.parse(reviewed.stdout).code, code, `${name}: a review`);
+      assert.deepEqual(written(), held, `${name}: a refusal writes nothing`);
+    }
+    const after = agree("after");
+    const { targetCount, records } = after.scopes.sharedPortable.notes;
+    assert.equal(targetCount, UNREADABLE_CASES.length, "one note on each commit");
+    assert.equal(targetCount, before.scopes.sharedPortable.notes.targetCount);
+    assert.equal(records.length, 9, "six declarations and three legacy notes");
+    const checked = cst(history.native, ["fsck"]);
+    assert.equal(checked.status, 0, checked.stderr);
+
+    // An import of the declared original brings its records in beside the
+    // copy's own, with each old text once.
+    const again = cst(history.root, ["import", "source", "native"]);
+    assert.equal(again.status, 0, again.stderr);
+    const joined = JSON.parse(cst(history.native, ["metadata", "validate", "--json"]).stdout).scopes.sharedPortable.notes;
+    assert.equal(joined.targetCount, UNREADABLE_CASES.length);
+    assert.equal(joined.records.length, 15, "both declarations on each commit, and three legacy notes");
+  });
+}
+
+test("a review joins the text of a note import cannot read until it is undone, and an import that brings in a note cst refuses to write into leaves it a note of its own", () => {
+  const history = makeUnreadable("sha1");
+  const translate = translator(history);
+  const validate = () => {
+    const { status, stdout } = cst(history.native, ["metadata", "validate", "--json"]);
+    return { status, report: JSON.parse(stdout) };
+  };
+  const at = (report, commit) => {
+    const { records } = report.scopes.sharedPortable.notes;
+    return [records.filter((record) => record.attachment === commit).length, report.diagnostics.filter((item) => JSON.stringify(item).includes(commit)).map((item) => item.code)];
+  };
+  const before = validate();
+  const junk = translate(history.commits[UNREADABLE_CASES.findIndex(([name]) => name === "not JSON")]);
+  assert.deepEqual(at(before.report, junk), [0, ["malformed-record"]]);
+  const review = (commit) => {
+    const reviewed = cst(history.native, ["provenance", "review", commit, "--actor", "R E Viewer", "--kind", "human"]);
+    assert.equal(reviewed.status, 0, reviewed.stderr);
+    return validate();
+  };
+  const once = review(junk);
+  assert.deepEqual(at(once.report, junk), [2, ["unknown-schema"]]);
+  const undone = cst(history.native, ["op", "undo", "--actor", "C O Mitter"]);
+  assert.equal(undone.status, 0, undone.stderr);
+  assert.deepEqual(validate(), before, "after the undo");
+
+  const after = review(junk);
+  const { targetCount } = before.report.scopes.sharedPortable.notes;
+  assert.equal(after.report.scopes.sharedPortable.notes.targetCount, targetCount);
+  const again = cst(history.root, ["import", "source", "native"]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(validate(), after, "an import of an unchanged original");
+
+  // The record came first, so nothing could refuse it: both are reported.
+  const empty = history.commits[0];
+  review(translate(empty));
+  noteAndImport(history, empty, "[1]\n");
+  const beside = validate();
+  assert.deepEqual(at(beside.report, translate(empty)), [1, ["malformed-record"]]);
+  assert.equal(beside.report.scopes.sharedPortable.notes.targetCount, targetCount + 1);
+});
+
+/**
  * A Git repository in `format` with one commit, and helpers: `run` and `git`
  * must succeed and give their output, `write` writes a work-tree file, and
  * `importIt` imports it, again when it was before.

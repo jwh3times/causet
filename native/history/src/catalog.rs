@@ -2,7 +2,9 @@
 //! quickly what the objects answer slowly.
 //!
 //! - **By change:** a change ID to the native commits that record it.
-//! - **By object:** an object to the current facts that name it.
+//! - **By object:** an object to the current facts that name it, and the
+//!   place of a parked fact, which names nothing, to the current facts parked
+//!   there.
 //! - **By logical ID:** a record's logical ID (`prov_…`, `land_…`) to the
 //!   current facts that carry it, parked ones included.
 //!
@@ -31,7 +33,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The first bytes of every catalog file this build writes.
-const MAGIC: &[u8] = b"causet-catalog 1\n";
+const MAGIC: &[u8] = b"causet-catalog 2\n";
 
 /// A catalog's keys, each with the IDs it names in byte order.
 type Map = BTreeMap<Vec<u8>, Vec<NativeId>>;
@@ -95,6 +97,12 @@ impl<'a> Catalogs<'a> {
   /// The current facts of either chain that name `object`, in byte order.
   pub fn facts_naming(&self, object: &NativeId) -> Result<Vec<NativeId>, StoreError> {
     self.lookup(Kind::ByObject, &object.0)
+  }
+
+  /// The current facts of either chain parked at `place` (facts.md §3.3), an
+  /// attachment's Git ID in hex for one a note gave, in byte order.
+  pub fn facts_parked_at(&self, place: &[u8]) -> Result<Vec<NativeId>, StoreError> {
+    self.lookup(Kind::ByObject, place)
   }
 
   /// The current facts of either chain that carry the logical ID `logical`,
@@ -200,11 +208,13 @@ fn derive(store: &Store, heads: &Heads, kind: Kind) -> Result<Map, StoreError> {
   Ok(map)
 }
 
-/// The objects a fact names, as catalog keys.
+/// The objects a fact names, as catalog keys, or a parked fact's place. An
+/// object's key is its ID's 32 bytes, and a note's place is an ID in hex, 40
+/// digits or 64, so neither is ever the other.
 fn named(fact: &Fact) -> Vec<Vec<u8>> {
   match fact {
     Fact::Record { names, .. } => names.iter().map(|id| id.0.to_vec()).collect(),
-    Fact::Parked { .. } => Vec::new(),
+    Fact::Parked { place, .. } => vec![place.clone()],
   }
 }
 

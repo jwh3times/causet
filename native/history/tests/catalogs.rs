@@ -1,6 +1,6 @@
 //! The derived catalogs (ADR-0047 decision 14): change ID to commits, object
-//! to the current facts naming it, and logical ID to the current facts
-//! carrying it. Each is derived from the objects alone, kept under
+//! to the current facts naming it, or parked at it, and logical ID to the
+//! current facts carrying it. Each is derived from the objects alone, kept under
 //! `.cst/catalogs/`, rebuilt when missing, and rebuilt, not trusted, when it
 //! disagrees with the objects (#421).
 
@@ -83,12 +83,19 @@ struct Held {
   disposition: NativeId,
   disputed: NativeId,
   retired: NativeId,
+  /// A note import could not read, at `PLACE`, and one there that the shared
+  /// chain's second entry retires.
+  unreadable: NativeId,
+  replaced: NativeId,
   /// The shared chain's first entry, and its one head, the second.
   first: NativeId,
   shared_head: NativeId,
   /// The local chain's one entry.
   local_head: NativeId,
 }
+
+/// The attachment of the notes import could not read: a Git ID in hex.
+const PLACE: &[u8] = b"00112233445566778899aabbccddeeff00112233";
 
 impl Held {
   /// The heads the store's current view names: each chain's last entry.
@@ -124,12 +131,15 @@ fn small_store(name: &str) -> Held {
     &mut writer,
     Fact::Parked { reason: Reason::Disputed, place: b"refs/causet/quarantine/x".to_vec(), id: Some(b"prov_reviewed".to_vec()), bytes: b"{}".to_vec() },
   );
+  let note = |bytes: &[u8]| Fact::Parked { reason: Reason::Unreadable, place: PLACE.to_vec(), id: None, bytes: bytes.to_vec() };
+  let unreadable = put_fact(&mut writer, note(b"junk"));
+  let replaced = put_fact(&mut writer, note(b"older junk"));
   let put_entry = |writer: &mut StoreWriter, entry: Entry| writer.put_metadata(Type::FactLogEntry, &entry.encode()).unwrap();
-  let first = put_entry(&mut writer, entry(Scope::Shared, Vec::new(), vec![reviewed, retired], Vec::new()));
-  let shared_head = put_entry(&mut writer, entry(Scope::Shared, vec![first], vec![landed], vec![retired]));
+  let first = put_entry(&mut writer, entry(Scope::Shared, Vec::new(), vec![reviewed, retired, replaced], Vec::new()));
+  let shared_head = put_entry(&mut writer, entry(Scope::Shared, vec![first], vec![landed, unreadable], vec![retired, replaced]));
   let local_head = put_entry(&mut writer, entry(Scope::Local, Vec::new(), vec![disposition, disputed], Vec::new()));
   writer.finish(&no_refs()).unwrap();
-  Held { root, a, b, c, d, reviewed, landed, disposition, disputed, retired, first, shared_head, local_head }
+  Held { root, a, b, c, d, reviewed, landed, disposition, disputed, retired, unreadable, replaced, first, shared_head, local_head }
 }
 
 fn catalogs_dir(root: &Path) -> PathBuf {
@@ -147,6 +157,9 @@ fn assert_answers(held: &Held) {
   assert_eq!(catalogs.facts_naming(&held.a).unwrap(), sorted(vec![held.reviewed, held.landed]));
   assert_eq!(catalogs.facts_naming(&held.c).unwrap(), vec![held.landed]);
   assert_eq!(catalogs.facts_naming(&held.d).unwrap(), Vec::<NativeId>::new());
+  assert_eq!(catalogs.facts_parked_at(PLACE).unwrap(), vec![held.unreadable]);
+  assert_eq!(catalogs.facts_parked_at(b"refs/causet/quarantine/x").unwrap(), vec![held.disputed]);
+  assert_eq!(catalogs.facts_parked_at(&PLACE[..39]).unwrap(), Vec::<NativeId>::new());
   assert_eq!(catalogs.facts_carrying(b"prov_reviewed").unwrap(), sorted(vec![held.reviewed, held.disputed]));
   assert_eq!(catalogs.facts_carrying(b"land_one").unwrap(), vec![held.landed]);
   assert_eq!(catalogs.facts_carrying(b"disp_one").unwrap(), vec![held.disposition]);
@@ -194,9 +207,10 @@ fn a_damaged_catalog_is_detected_and_rebuilt_not_trusted() {
     }),
     ("a truncated file", |bytes| bytes.truncate(bytes.len() - 1)),
     ("an empty file", |bytes| bytes.clear()),
-    ("another version, its checksum recomputed", |bytes| {
+    // Version 1 left out the places of parked facts (#566).
+    ("the version before, its checksum recomputed", |bytes| {
       let at = b"causet-catalog ".len();
-      bytes[at] = b'9';
+      bytes[at] = b'1';
       let body = bytes.len() - 32;
       let checksum = causet_model::sha256::digest(&bytes[..body]);
       bytes[body..].copy_from_slice(&checksum);
@@ -206,6 +220,7 @@ fn a_damaged_catalog_is_detected_and_rebuilt_not_trusted() {
     for (index, name) in FILES.iter().enumerate() {
       let mut bytes = fresh[index].clone();
       damage(&mut bytes);
+      assert_ne!(bytes, fresh[index], "{what} changes {name}");
       std::fs::write(catalogs_dir(&held.root).join(name), &bytes).unwrap();
     }
     assert_answers(&held);
@@ -275,6 +290,7 @@ fn a_catalog_written_under_one_view_is_rebuilt_not_trusted_under_another() {
   let catalogs = Catalogs::of(&store, &earlier);
   assert_eq!(catalogs.facts_naming(&held.a).unwrap(), sorted(vec![held.reviewed, held.retired]));
   assert_eq!(catalogs.facts_naming(&held.c).unwrap(), Vec::<NativeId>::new());
+  assert_eq!(catalogs.facts_parked_at(PLACE).unwrap(), vec![held.replaced]);
   assert_eq!(catalogs.facts_carrying(b"land_one").unwrap(), Vec::<NativeId>::new());
   assert_eq!(catalogs.facts_carrying(b"prov_retired").unwrap(), vec![held.retired]);
   let under_first = written(&held.root);
