@@ -193,7 +193,7 @@ fn derive(store: &Store, heads: &Heads, kind: Kind) -> Result<Map, StoreError> {
     Kind::ByObject | Kind::ByLogicalId => {
       for scope in [Scope::Shared, Scope::Local] {
         for (id, fact) in fact_log::current(store, heads.of(scope))? {
-          let keys = if kind == Kind::ByObject { named(&fact) } else { logical_id(&fact).into_iter().collect() };
+          let keys = if kind == Kind::ByObject { object_keys(&fact) } else { logical_id(&fact).into_iter().collect() };
           for key in keys {
             map.entry(key).or_default().push(id);
           }
@@ -208,10 +208,12 @@ fn derive(store: &Store, heads: &Heads, kind: Kind) -> Result<Map, StoreError> {
   Ok(map)
 }
 
-/// The objects a fact names, as catalog keys, or a parked fact's place. An
-/// object's key is its ID's 32 bytes, and a note's place is an ID in hex, 40
-/// digits or 64, so neither is ever the other.
-fn named(fact: &Fact) -> Vec<Vec<u8>> {
+/// The by-object catalog's keys for a fact: the objects it names, or a parked
+/// fact's place. An object's key is its ID's 32 bytes. A note's place is an ID
+/// in hex, 40 digits or 64, and a disputed copy's holds a `/` between a
+/// lineage and a record ID, so a reader of either kind checks the fact it
+/// reads.
+fn object_keys(fact: &Fact) -> Vec<Vec<u8>> {
   match fact {
     Fact::Record { names, .. } => names.iter().map(|id| id.0.to_vec()).collect(),
     Fact::Parked { place, .. } => vec![place.clone()],

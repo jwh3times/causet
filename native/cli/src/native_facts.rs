@@ -20,7 +20,7 @@ use crate::native::{print, report};
 use crate::native_inspection::lossy;
 use crate::native_log;
 use crate::native_operations::{self, ActorOptions};
-use crate::native_repository::bytes_of;
+use crate::native_repository::{bytes_of, corrupt};
 use crate::native_revision::{Namer, Repository};
 use crate::notes::{NOTE_SCHEMA, blob_text};
 use crate::notes_write::rewritten_note;
@@ -32,12 +32,14 @@ use causet_history::action::ActionActor;
 use causet_history::catalog::Catalogs;
 use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::{self, Entry, Scope};
+use causet_history::notes::native_id_in;
 use causet_import::store_error;
 use causet_model::canonical::canonical_json;
 use causet_model::js::get;
 use causet_model::json::{self, Object as JsonObject, Value};
+use causet_model::schemas::object_id_fields;
 use causet_store::id::{NativeId, Type};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 
 /// The fact log of a native repository, as a record source.
@@ -77,6 +79,47 @@ impl<'a> FactLog<'a> {
 /// in byte order of ID.
 pub(crate) fn current(repository: &Repository, scope: Scope) -> GitResult<Vec<(NativeId, Fact)>> {
   fact_log::current(&repository.store, repository.view.heads().of(scope)).map_err(store_error)
+}
+
+/// The JSON a fact holds as a record.
+fn parsed_record(record: &[u8]) -> GitResult<Value> {
+  json::parse(&lossy(record)).map_err(|why| corrupt(format!("a fact's record is not JSON: {why}")))
+}
+
+/// A fact's record with each native ID, which the fact's `names` list, the
+/// Git ID of what it names, and a Git ID import kept as it is (facts.md §6).
+pub(crate) fn git_form(repository: &Repository, record: &[u8], names: &[NativeId]) -> GitResult<Value> {
+  let value = parsed_record(record)?;
+  let schema = match get(Some(&value), "schema") {
+    Some(Value::String(units)) => json::lossy(units),
+    _ => String::new(),
+  };
+  let fields: HashSet<&str> = object_id_fields(&schema).iter().copied().collect();
+  to_git(repository, &value, "", &fields, names)
+}
+
+fn to_git(repository: &Repository, value: &Value, path: &str, fields: &HashSet<&str>, names: &[NativeId]) -> GitResult<Value> {
+  Ok(match value {
+    Value::String(units) if fields.contains(path) => {
+      match native_id_in(&json::lossy(units), names) {
+        Some(native) => json::string(&repository.git_id(&native)?),
+        None => value.clone(),
+      }
+    }
+    Value::Array(items) => {
+      Value::Array(items.iter().map(|item| to_git(repository, item, path, fields, names)).collect::<GitResult<_>>()?)
+    }
+    Value::Object(object) => {
+      let mut copy = JsonObject::new();
+      for key in object.keys() {
+        let name = json::lossy(key);
+        let child = if path.is_empty() { name } else { format!("{path}.{name}") };
+        copy.insert(key.clone(), to_git(repository, object.get_units(key).expect("a key it lists"), &child, fields, names)?);
+      }
+      Value::Object(copy)
+    }
+    other => other.clone(),
+  })
 }
 
 /// A record's `createdAt`, by which a container lists its records.
@@ -267,11 +310,13 @@ fn change_of(repository: &Repository, commit: &NativeId) -> GitResult<Option<Str
   Ok(commits.by_id.get(commit).and_then(|found| found.change_id.clone()))
 }
 
-/// Refuses to record `record` on `commit` beside a note import could not read
-/// that Git-backed cst would refuse to write the record into, with the same
-/// code (facts.md §4.4, #566): JSON that is no note container, or a note over
-/// a container bound, or one the record would take over it.
-fn refuse_beside_unwritable(repository: &Repository, commit: &NativeId, record: &Value) -> GitResult<()> {
+/// Refuses to record `record` on `commit` where Git-backed cst would refuse to
+/// write it into the note the commit has, with the same code (facts.md §4.4,
+/// #566): a note that is JSON but no note container, or one that is over a
+/// container bound or that the record would take over it. The note measured
+/// is the whole one: the text import could not read, if any, and every
+/// current record of the commit, those recorded here included.
+fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value) -> GitResult<()> {
   // A note is on a Git object, so a commit with no Git ID has none.
   let git = match repository.git_id(commit) {
     Ok(id) => id,
@@ -279,26 +324,43 @@ fn refuse_beside_unwritable(repository: &Repository, commit: &NativeId, record: 
     Err(error) => return Err(error),
   };
   let catalogs = Catalogs::of(&repository.store, &repository.view.heads());
+  let read = |id: &NativeId| Fact::read(&repository.store, id).map_err(store_error);
+  let mut unreadable: Vec<String> = Vec::new();
+  let mut held: Vec<Value> = Vec::new();
   for id in catalogs.facts_parked_at(git.as_bytes()).map_err(store_error)? {
-    let Fact::Parked { reason: Reason::Unreadable, bytes, .. } = Fact::read(&repository.store, &id).map_err(store_error)? else {
-      continue;
-    };
-    // The record as Git holds it, so that the bound measures what the
-    // Git-backed command would write.
-    let mut held = record.clone();
-    if let Value::Object(members) = &mut held {
-      members.set("commit", json::string(&git));
+    match read(&id)? {
+      Fact::Parked { reason: Reason::Unreadable, bytes, .. } => unreadable.push(blob_text(&bytes)),
+      Fact::Parked { reason: Reason::Untaken(_) | Reason::Repeated(_), bytes, .. } => held.push(parsed_record(&bytes)?),
+      _ => {}
     }
+  }
+  for id in catalogs.facts_naming(commit).map_err(store_error)? {
+    if let Fact::Record { subject: Some(subject), record, names, .. } = read(&id)?
+      && subject == *commit
+    {
+      held.push(git_form(repository, &record, &names)?);
+    }
+  }
+  // The record as Git holds it, as the others are.
+  let mut added = record.clone();
+  if let Value::Object(members) = &mut added {
+    members.set("commit", json::string(&git));
+  }
+  held.push(added);
+  if unreadable.is_empty() {
+    unreadable.push(String::new());
+  }
+  for text in unreadable {
     rewritten_note(
       &commit.hex(),
-      &blob_text(&bytes),
+      &text,
       |mut records| {
-        records.push(held);
+        records.extend(held.iter().cloned());
         Ok(records)
       },
       || {
         format!(
-          "causet records nothing beside a note it cannot read. Inspect it with 'cst metadata validate'; to record provenance on this commit, repair the note on '{git}' in the Git repository this one was imported from, and import it again."
+          "causet records nothing beside a note that is JSON but no container it can read. Inspect it with 'cst metadata validate'; to record provenance on this commit, repair the note on '{git}' in the Git repository this one was imported from, and import it again."
         )
       },
     )?;
@@ -311,8 +373,8 @@ fn refuse_beside_unwritable(repository: &Repository, commit: &NativeId, record: 
 /// it and follows the shared heads, and one operation whose view names
 /// that entry as the shared head, all in one container. What the command
 /// prints: the declaration's document, as the Git-backed command prints
-/// it, with the operation's ID. Beside a note the Git-backed command would
-/// not write into, it is refused before anything is written.
+/// it, with the operation's ID. Where the Git-backed command would not
+/// write into the commit's note, it is refused before anything is written.
 fn record_fact(
   repository: &Repository,
   actor: ActionActor,
@@ -320,7 +382,7 @@ fn record_fact(
   commit: NativeId,
   record: Value,
 ) -> GitResult<Value> {
-  refuse_beside_unwritable(repository, &commit, &record)?;
+  refuse_unwritable(repository, &commit, &record)?;
   let text = canonical_json(&record)
     .map_err(|error| GitError::new("internal-invariant", format!("a provenance record cst wrote is not canonical JSON: {error:?}")))?;
   let fact = Fact::Record {

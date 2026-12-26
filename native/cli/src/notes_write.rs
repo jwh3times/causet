@@ -202,7 +202,8 @@ pub fn with_notes_lock<T>(cwd: &str, action: impl FnOnce() -> GitResult<T>) -> G
 // Note containers
 // ---------------------------------------------------------------------------
 
-pub(crate) enum Disposition {
+/// What a note's text is to a rewrite of the note.
+enum NoteKind {
   Empty,
   Oversize,
   Legacy,
@@ -219,12 +220,12 @@ fn empty_note() -> Object {
 
 /// `classifyNoteText(text)`: the container a rewrite of a note starts from,
 /// and what the note's text is.
-pub(crate) fn classify_note_text(text: &str) -> (Object, Disposition) {
+fn classify_note_text(text: &str) -> (Object, NoteKind) {
   if text.is_empty() {
-    return (empty_note(), Disposition::Empty);
+    return (empty_note(), NoteKind::Empty);
   }
   if !within_bound("noteContainerBytes", text.len() as u64) {
-    return (empty_note(), Disposition::Oversize);
+    return (empty_note(), NoteKind::Oversize);
   }
   let Ok(parsed) = parse(text) else {
     let mut legacy = Object::new();
@@ -232,7 +233,7 @@ pub(crate) fn classify_note_text(text: &str) -> (Object, Disposition) {
     legacy.set("text", string(text));
     let mut note = empty_note();
     note.set("records", Value::Array(vec![Value::Object(legacy)]));
-    return (note, Disposition::Legacy);
+    return (note, NoteKind::Legacy);
   };
   let schema = match get(Some(&parsed), "schema") {
     Some(Value::String(units)) => Some(canonical_schema(&lossy(units))),
@@ -243,15 +244,15 @@ pub(crate) fn classify_note_text(text: &str) -> (Object, Disposition) {
     _ => None,
   };
   let (Some(schema), Some(count), Value::Object(note)) = (schema, records, &parsed) else {
-    return (empty_note(), Disposition::Foreign);
+    return (empty_note(), NoteKind::Foreign);
   };
   if schema != NOTE_SCHEMA {
-    return (empty_note(), Disposition::Foreign);
+    return (empty_note(), NoteKind::Foreign);
   }
   if !within_bound("noteContainerRecords", count as u64) {
-    return (empty_note(), Disposition::Oversize);
+    return (empty_note(), NoteKind::Oversize);
   }
-  (note.clone(), Disposition::Accept)
+  (note.clone(), NoteKind::Accept)
 }
 
 // ---------------------------------------------------------------------------
@@ -691,18 +692,19 @@ pub fn replace_note_record(commit: &str, record_id: &str, replacement: &Value, c
 /// its records what `transform` makes of the note's, or why cst refuses to
 /// rewrite that note: it is JSON but no container, or it is over a container
 /// bound, before the rewrite or after it. A native repository asks it too,
-/// so that a fact is recorded beside a note import could not read only where
-/// the record could be written into that note (facts.md §4.4). `foreign` is
-/// what a refusal of a note that is no container adds.
+/// so that a fact is recorded only where the record could be written into
+/// the commit's note (facts.md §4.4), and a report joins the two only where
+/// they fit (§5.6). `foreign` is what a refusal of a note that is no
+/// container adds.
 pub(crate) fn rewritten_note(
   commit: &str,
   text: &str,
   transform: impl FnOnce(Vec<Value>) -> GitResult<Vec<Value>>,
   foreign: impl FnOnce() -> String,
 ) -> GitResult<Object> {
-  let (mut note, disposition) = classify_note_text(text);
-  match disposition {
-    Disposition::Foreign => {
+  let (mut note, kind) = classify_note_text(text);
+  match kind {
+    NoteKind::Foreign => {
       return Err(
         GitError::new(
           "wrong-record-family",
@@ -711,7 +713,7 @@ pub(crate) fn rewritten_note(
         .details(foreign()),
       );
     }
-    Disposition::Oversize => {
+    NoteKind::Oversize => {
       return Err(
         GitError::new(
           "resource-bound-exceeded",
@@ -724,7 +726,7 @@ pub(crate) fn rewritten_note(
         )),
       );
     }
-    Disposition::Empty | Disposition::Legacy | Disposition::Accept => {}
+    NoteKind::Empty | NoteKind::Legacy | NoteKind::Accept => {}
   }
   let records = match note.get("records") {
     Some(Value::Array(records)) => records.clone(),

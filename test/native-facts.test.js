@@ -38,7 +38,7 @@ function scratch() {
 const OPT_IN = { CAUSET_EXPERIMENTAL: "native" };
 
 function cst(cwd, args, env = OPT_IN) {
-  return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env: testEnv(env), encoding: "utf8" });
+  return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env: testEnv(env), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 /** `cst` with no Git on `PATH`, so any Git process it started would fail. */
@@ -934,8 +934,8 @@ for (const format of ["sha1", "sha256"]) {
 }
 
 /**
- * Notes import cannot read (facts.md §3.3, reason 01) and two controls it can,
- * each with the code the Git-backed `cst provenance declare` refuses it with,
+ * Notes import cannot read (facts.md §3.3, reason 01) and one it can, the
+ * control, each with the code the Git-backed `cst provenance declare` refuses it with,
  * or `null` where it writes the record beside what the note held (#566).
  */
 const UNREADABLE_CASES = [
@@ -1064,20 +1064,64 @@ test("a review joins the text of a note import cannot read until it is undone, a
   assert.equal(undone.status, 0, undone.stderr);
   assert.deepEqual(validate(), before, "after the undo");
 
-  const after = review(junk);
+  // A review joins what a declaration joins, in every note it is written into.
+  for (const [name, , code] of UNREADABLE_CASES.filter(([, , code]) => code === null)) {
+    const commit = translate(history.commits[UNREADABLE_CASES.findIndex((each) => each[0] === name)]);
+    const legacy = name.startsWith("not JSON") ? 1 : 0;
+    assert.deepEqual(at(review(commit).report, commit), [1 + legacy, legacy ? ["unknown-schema"] : []], `${name}, ${code}`);
+  }
+  const after = validate();
   const { targetCount } = before.report.scopes.sharedPortable.notes;
   assert.equal(after.report.scopes.sharedPortable.notes.targetCount, targetCount);
   const again = cst(history.root, ["import", "source", "native"]);
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(validate(), after, "an import of an unchanged original");
 
-  // The record came first, so nothing could refuse it: both are reported.
+  // The record came first, so nothing could refuse it: both are reported,
+  // whether the note is no container or is text the record cannot join
+  // without going over the byte bound.
   const empty = history.commits[0];
-  review(translate(empty));
-  noteAndImport(history, empty, "[1]\n");
-  const beside = validate();
-  assert.deepEqual(at(beside.report, translate(empty)), [1, ["malformed-record"]]);
-  assert.equal(beside.report.scopes.sharedPortable.notes.targetCount, targetCount + 1);
+  for (const note of ["[1]\n", "\u0001".repeat(1500000)]) {
+    noteAndImport(history, empty, note);
+    const beside = validate();
+    assert.deepEqual(at(beside.report, translate(empty)), [1, ["malformed-record"]]);
+    assert.equal(beside.report.scopes.sharedPortable.notes.targetCount, targetCount + 1);
+  }
+});
+
+test("a record that would take its commit's whole note over a container bound is refused on the copy, counting every record the note has", () => {
+  const full = JSON.stringify({ schema: "causet.note/v1", records: Array(4096).fill(0) });
+  // Room for one review beside the text, and not for four.
+  const nearly = "x".repeat(8388608 - 1000);
+  const history = makeSpelledNotes("sha1", 2, (commits) => [[commits[0], full], [commits[1], nearly]]);
+  const translate = translator(history);
+  const [first, second] = history.git("rev-list", "--reverse", "main").split("\n");
+  const counts = () => {
+    const report = JSON.parse(cst(history.native, ["metadata", "validate", "--json"]).stdout);
+    return [report.scopes.sharedPortable.notes.recordCount, report.diagnostics.filter((item) => item.code === "oversize-record").length];
+  };
+  const refusal = ({ status, stdout }) => {
+    assert.equal(status, 1, stdout);
+    const { code, message } = JSON.parse(stdout);
+    return { code, message };
+  };
+  assert.deepEqual(counts(), [4096, 0]);
+  const declare = (commit) => ["provenance", "declare", commit, "--generated-by", "example-model", "--json"];
+  const expected = refusal(cst(history.repo, declare(first), {}));
+  assert.equal(expected.code, "resource-bound-exceeded");
+  assert.deepEqual(
+    refusal(cst(history.native, [...declare(translate(first)), "--actor", "C O Mitter"])),
+    { ...expected, message: translate(expected.message) },
+  );
+  assert.deepEqual(counts(), [4096, 0], "a refusal writes nothing");
+
+  const reviews = ["one", "two", "three", "four"].map((name) => cst(history.native, ["provenance", "review", translate(second), "--actor", name, "--json"]));
+  const written = reviews.filter(({ status }) => status === 0).length;
+  assert.ok(written >= 1 && written < 4, `${written} of 4 reviews written`);
+  for (const refused of reviews.slice(written)) {
+    assert.equal(refusal(refused).code, "resource-bound-exceeded");
+  }
+  assert.deepEqual(counts(), [4096 + 1 + written, 0], "each review written is reported beside the text");
 });
 
 /**
