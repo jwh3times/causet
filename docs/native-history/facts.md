@@ -161,10 +161,10 @@ fact; import parks it (§3.3).
 | `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 
 `00` and `06`–`ff` are corrupt. The attachment's Git ID is the note's path
-with its fan-out removed, in lowercase hex. A record's JSON text is the bytes
-of its element of the container's `records` array, from its first byte to
-its last. A parked fact is never translated, names nothing, and has no
-actor.
+with its fan-out removed, in lowercase hex. A record's JSON text is its
+element of the container's `records` array in the note's text (§5.2), from
+its first byte to its last. A parked fact is never translated, names nothing,
+and has no actor.
 
 A parked fact of reason `02` holds its **cause**, the byte after its reason:
 why import could not take the record. It is the first of these checks the
@@ -418,11 +418,14 @@ of a commit.
   commit's note, with its code: `wrong-record-family` for a note that is JSON
   but no `causet.note/v1` container, which is a parked fact of reason `01`
   (§3.3), and `resource-bound-exceeded` for a note that is over a note
-  container bound, or that the record would take over it. What the bounds
-  measure is the whole note: the text of a parked fact of reason `01`, and
-  every current record of the commit, those recorded here included. This
-  refusal comes after `already-exists`. Beside a note that is not JSON, or
-  is only whitespace, the fact is recorded as beside no note: it retires
+  container bound, or that the record would take over it. The bounds measure
+  what the Git-backed command measures: the note as it was stored (§5.2),
+  which a parked fact of reason `01` or `05` holds, and the whole note a
+  rewrite would make of its text and every current record of the commit,
+  those recorded here included. They do not measure what no fact holds: the
+  members beside `records` of a container whose records import read. This
+  refusal comes after `already-exists`. Beside a note that is not JSON, or is
+  only whitespace, the fact is recorded as beside no note: it retires
   nothing, and the inventory (§5.6) and the bridge (§6) join the two (#566).
 - **Output:** the document the Git-backed `cst provenance declare` prints,
   `commit`, `changeId` and `provenance`, its IDs native, with `operation`,
@@ -488,7 +491,15 @@ the first, and each later one in turn:
   has one, and then two line feeds and the later one's bytes follow.
 
 So two containers that differ are together one note that is not a readable
-container, and no record in them is read. Each note gives facts:
+container, and no record in them is read.
+
+A note's **text** is its bytes decoded as UTF-8, with replacement, without the
+ECMAScript whitespace around them. A byte order mark, U+FEFF, is such
+whitespace, and U+0085 is not. `noteContainerBytes` measures the note's bytes
+before either step, and a note over it is never decoded. Every Git-backed
+reader and writer of a note takes its text by the same rule (#563).
+
+Each note gives facts:
 
 1. **A note that is not a readable container** is one parked fact of reason
    `01`.
@@ -607,18 +618,20 @@ Git-backed report with the same validators, over the same records:
   `parked-fact` warning, since it holds no record a reader could use. A
   parked fact of reason `01` that is not JSON joins the record's container in
   the same way, as the record the Git-backed command makes of it,
-  `{"type":"legacy-note","text":…}`, before the others: its text is the note's
-  bytes decoded as UTF-8, with replacement, and trimmed, and a note that is
-  only whitespace adds no record. A note the records cannot join, as §4.4
-  has it, stays a note of its own beside theirs. That happens when a record
-  was there before the note, when records written at the same time cross a
-  bound only together, since each write measures the view it started from,
-  or when an earlier build wrote the record (#566). A
-  parked fact of reason `02` or `03`
-  that the validators accept, such as a record holding a fraction, is
-  reported unused with a `parked-fact` warning naming its reason, since no
-  reader uses it (§3.3). Beside its `attachment`, the warning carries the
-  reason as a property, `reason`, its two digits as a string (`"02"` or
+  `{"type":"legacy-note","text":…}`, before the others: its text is the
+  note's (§5.2), and a note that is only whitespace adds no record. A note
+  of reason `01` that the records cannot join, as §4.4 has it, stays a note
+  of its own beside theirs. That happens when a record was there before the
+  note, when records written at the same time cross a bound only together,
+  since each write measures the view it started from, or when an earlier
+  build wrote the record (#566). A container the copy makes of records is
+  stored nowhere, so `noteContainerBytes`, which measures a note as it is
+  stored, does not apply to it: its records are read however long native IDs
+  or decoding made them (#563). `noteContainerRecords` does apply. A parked
+  fact of reason `02` or `03` that the validators accept, such as a record
+  holding a fraction, is reported unused with a `parked-fact` warning naming
+  its reason, since no reader uses it (§3.3). Beside its `attachment`, the
+  warning carries the reason as a property, `reason`, its two digits as a string (`"02"` or
   `"03"`), so a reader need not parse the message for it. A reason-`02`
   warning also carries the cause by its name, `cause` (`"non-canonical"`),
   and its message names it, as in "reason 02, a record import cannot take:

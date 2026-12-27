@@ -22,6 +22,7 @@ use causet_model::js::{
   default_sort, get, locale_compare, nullish, strict_equals, text as js_text, truthy,
 };
 use causet_model::json::{Object, Value, lossy, parse, string};
+use causet_model::note::NoteText;
 use causet_model::schemas::{
   assert_readable_schema, canonical_schema, referenced_objects, resolution_signature,
   schema_classification, validate_note_record, within_bound,
@@ -182,7 +183,7 @@ fn is_commit(object: Option<&ObjectRecord>) -> bool {
 fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Option<Vec<Value>> {
   let (note, target) = (&container.id, &container.target);
   let subject = || string(target);
-  let Some(content) = container.bytes.as_deref() else {
+  let Some(text) = &container.note else {
     diagnostics.add(
       "missing-note-object",
       "error",
@@ -193,7 +194,7 @@ fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Op
     );
     return None;
   };
-  if !within_bound("noteContainerBytes", content.len() as u64) {
+  let NoteText::Text(text) = text else {
     diagnostics.add(
       "oversize-record",
       "warning",
@@ -206,8 +207,8 @@ fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Op
       Vec::new(),
     );
     return None;
-  }
-  let Ok(parsed) = parse(&String::from_utf8_lossy(content)) else {
+  };
+  let Ok(parsed) = parse(text) else {
     diagnostics.add(
       "malformed-record",
       "error",

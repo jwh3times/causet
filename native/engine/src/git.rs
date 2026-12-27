@@ -10,6 +10,7 @@ use crate::process::{GitOutput, RunOptions, read_git, read_text};
 use crate::session::{self, Query, SessionObject, parse_header, validate_expressions};
 use crate::text;
 use crate::types::*;
+use causet_model::note::NoteText;
 use causet_model::tree_mode::git_mode;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1070,12 +1071,14 @@ pub fn list_note_entries(notes_ref: &str, cwd: &str) -> GitResult<Vec<NoteEntry>
   )
 }
 
-pub fn read_note_text(notes_ref: &str, target: &str, cwd: &str) -> GitResult<Option<String>> {
+/// One note's text, taken from the bytes it is stored as, or `None` where
+/// the target has no note.
+pub fn read_note_text(notes_ref: &str, target: &str, cwd: &str) -> GitResult<Option<NoteText>> {
   let result = read_git(
     &["notes", &format!("--ref={notes_ref}"), "show", target],
-    RunOptions::new(cwd).allow_failure(),
+    RunOptions::new(cwd).allow_failure().binary(),
   )?;
-  Ok(result.ok.then_some(result.stdout))
+  Ok(result.ok.then(|| NoteText::of(&result.bytes)))
 }
 
 // ---------------------------------------------------------------------------

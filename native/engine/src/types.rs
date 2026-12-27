@@ -3,6 +3,7 @@
 //! sorted, `undefined` as `null`, and bytes as `{ bytes, sha256 }`.
 
 use causet_model::json::{Object, Value, string};
+use causet_model::note::NoteText;
 
 /// A value in its `canonicalValue` form.
 pub trait Canonical {
@@ -53,6 +54,16 @@ impl Canonical for f64 {
 impl Canonical for Vec<u8> {
   fn canonical(&self) -> Value {
     bytes(self)
+  }
+}
+
+/// A note's text as itself, so its answer is the one frozen from the oracle.
+impl Canonical for NoteText {
+  fn canonical(&self) -> Value {
+    match self {
+      NoteText::Text(text) => string(text),
+      NoteText::Oversize => sorted(vec![("oversize", Value::Bool(true))]),
+    }
   }
 }
 

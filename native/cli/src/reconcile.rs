@@ -34,6 +34,7 @@ use causet_engine::session::with_object_session;
 use causet_engine::{engine, text};
 use causet_model::js::{get, length, nullish, strict_equals, text as js_text, to_fixed, to_number, truthy};
 use causet_model::json::{Object, Value, lossy, string};
+use causet_model::note::NoteText;
 use causet_model::schemas::assert_readable_schema;
 use std::time::Instant;
 
@@ -767,6 +768,12 @@ pub(crate) fn publish_resolution(outcome: &Value, application: &Value, cwd: &str
     // `readNote(existingCommit, cwd)`: one note, read by itself.
     let notes_name = causet_engine::locations::names(cwd)?.notes_name;
     let note = engine::read_note_text(notes_name, &existing, cwd)?.unwrap_or_default();
+    if note == NoteText::Oversize {
+      return Err(GitError::new(
+        "resource-bound-exceeded",
+        format!("Cannot tell whether '{name}' retains this resolution: the note on '{existing}' exceeds the noteContainerBytes bound."),
+      ));
+    }
     let retained = note_records(&note)
       .iter()
       .any(|record| as_text(get(Some(record), "type")).as_deref() == Some("resolution"));

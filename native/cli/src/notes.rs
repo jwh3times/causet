@@ -5,9 +5,9 @@
 
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::GitResult;
-use causet_engine::text;
 use causet_model::js::{get, locale_compare, nullish, text as js_text};
 use causet_model::json::{Object, Value, lossy, parse, string};
+use causet_model::note::NoteText;
 use causet_model::schemas::{canonical_schema, within_bound};
 use std::collections::HashMap;
 
@@ -15,8 +15,11 @@ pub const NOTE_SCHEMA: &str = "causet.note/v1";
 
 /// `classifyNoteText(text)`'s records: an empty container, the records of an
 /// accepted one, or one opaque `legacy-note` record for text that is not JSON.
-pub fn note_records(text: &str) -> Vec<Value> {
-  if text.is_empty() || !within_bound("noteContainerBytes", text.len() as u64) {
+pub fn note_records(text: &NoteText) -> Vec<Value> {
+  let NoteText::Text(text) = text else {
+    return Vec::new();
+  };
+  if text.is_empty() {
     return Vec::new();
   }
   let Ok(parsed) = parse(text) else {
@@ -37,11 +40,6 @@ pub fn note_records(text: &str) -> Vec<Value> {
     return Vec::new();
   }
   records.clone()
-}
-
-/// A note blob's text as the readers see it: decoded and trimmed.
-pub(crate) fn blob_text(content: &[u8]) -> String {
-  text::trim(&String::from_utf8_lossy(content)).to_string()
 }
 
 /// `{ ...record, attachedTo }`: a record's own members, or a string's or an
@@ -72,7 +70,7 @@ fn attached(record: &Value, target: &str) -> Value {
 /// A container's records as the readers see them, or `None` when the
 /// container is missing or is not a blob.
 fn container_records(container: &Container) -> Option<Vec<Value>> {
-  container.bytes.as_deref().map(|bytes| note_records(&blob_text(bytes)))
+  container.note.as_ref().map(note_records)
 }
 
 /// `recordsForEntries(entries, cwd)`: every record of the containers, each
@@ -135,7 +133,7 @@ mod tests {
       container("c2", &container_of(r#"{"id":"late","createdAt":"2026-02-01T00:00:00.000Z"}"#)),
       container("c1", &container_of(r#"{"id":"early","createdAt":"2026-01-01T00:00:00.000Z"}"#)),
       container("c3", "  not json  "),
-      Container { target: "c4".into(), id: "gone".into(), bytes: None },
+      Container { target: "c4".into(), id: "gone".into(), note: None },
       container("c5", "{\"schema\":\"causet.other/v1\",\"records\":[{\"id\":\"ignored\"}]}"),
     ]);
     let records: Vec<String> = list_note_records(&source).unwrap().iter().map(stringify).collect();

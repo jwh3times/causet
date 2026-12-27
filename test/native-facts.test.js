@@ -19,6 +19,7 @@ import test, { after } from "node:test";
 import { testEnv } from "../test-support/git-environment.js";
 import { cstCommand, cstPrefix } from "../test-support/cst-command.js";
 import { CASES, history as generatedHistory, stream } from "../test-support/generated-histories.js";
+import { registry } from "../test-support/model-probe.js";
 import { TYPES, addContainer, containers, heldBodies, names, readContainer } from "../test-support/native-store.js";
 
 const created = [];
@@ -46,7 +47,7 @@ function cstWithoutGit(cwd, args) {
   const noGit = fs.mkdtempSync(path.join(scratch(), "no-git-"));
   const env = Object.fromEntries(Object.entries(testEnv(OPT_IN)).filter(([name]) => name.toUpperCase() !== "PATH"));
   env.PATH = noGit;
-  return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env, encoding: "utf8" });
+  return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 /**
@@ -109,7 +110,7 @@ function translator(history) {
 
 /** What the original answers, translated, and what the copy answers without Git. */
 function both(history, translate, args) {
-  const expected = spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd: history.repo, env: testEnv({}), encoding: "utf8" });
+  const expected = cst(history.repo, args, {});
   assert.equal(expected.status, 0, `the original's ${args.join(" ")}: ${expected.stderr}`);
   const answered = cstWithoutGit(history.native, args);
   assert.equal(answered.status, 0, `the copy's ${args.join(" ")}: ${answered.stderr}`);
@@ -573,10 +574,14 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
-/** Adds a note holding `text` to `commit` of the original, and imports the original again. */
+/** Makes `text`, byte for byte, the note on `commit` of the original, and imports the original again. */
 function noteAndImport(history, commit, text) {
-  const added = spawnSync("git", ["notes", "--ref=causet", "add", "-f", "-F", "-", commit], { cwd: history.repo, env: testEnv({}), input: text });
-  assert.equal(added.status, 0, String(added.stderr));
+  const git = (args, input) => {
+    const result = spawnSync("git", args, { cwd: history.repo, env: testEnv({}), input, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git(["notes", "--ref=causet", "add", "-f", "-C", git(["hash-object", "-w", "--stdin"], text), commit]);
   const again = cst(history.root, ["import", "source", "native"]);
   assert.equal(again.status, 0, again.stderr);
 }
@@ -863,7 +868,7 @@ for (const format of ["sha1", "sha256"]) {
         [commits[3], holding("prov_beside", commits[3])],
         [missing, EMPTY_CONTAINER],
         [blob, EMPTY_CONTAINER],
-        // The original's validators refuse a byte order mark (#563).
+        // A byte order mark is no part of a note's text (facts.md §5.2, #563).
         [commits[4], `\ufeff${EMPTY_CONTAINER}`],
       ];
     });
@@ -933,6 +938,98 @@ for (const format of ["sha1", "sha256"]) {
   });
 }
 
+/** The byte bound of a note as it is stored. */
+const { noteContainerBytes: NOTE_BYTES } = registry().bounds;
+
+/** `note`, a container of one record, with `text` as that record's last member. */
+const inRecord = (note, text) => Buffer.concat([Buffer.from(note.replace(/\}\]\}\s*$/, ',"other":"')), Buffer.from(text), Buffer.from('"}]}')]);
+
+/**
+ * Notes whose text is a container with something around it, each made from
+ * that container: the codes both sides report for it, and how many of its
+ * records they read (facts.md §5.2, #563). ECMAScript whitespace, which a
+ * byte order mark is and U+0085 is not, is no part of a note's text, and the
+ * byte bound measures the note as it is stored.
+ */
+const AROUND_CASES = [
+  ["as cst writes it, the control", (note) => note, [], 1],
+  ["JSON whitespace around it", (note) => ` \n\t${note}\r\n `, [], 1],
+  ["a byte order mark before it", (note) => `\ufeff${note}`, [], 1],
+  ["a byte order mark after it", (note) => `${note}\ufeff`, [], 1],
+  ["two byte order marks before it", (note) => `\ufeff\ufeff${note}`, [], 1],
+  ["a line feed and a byte order mark before it", (note) => `\n\ufeff${note}`, [], 1],
+  ["U+00A0 before it", (note) => `\u00a0${note}`, [], 1],
+  ["U+000B after it", (note) => `${note}\v`, [], 1],
+  ["U+2028 after it", (note) => `${note}\u2028`, [], 1],
+  ["U+0085 before it", (note) => `\u0085${note}`, ["malformed-record"], 0],
+  ["U+0085 after it", (note) => `${note}\u0085`, ["malformed-record"], 0],
+  ["UTF-16 with a byte order mark", (note) => Buffer.from(`\ufeff${note}`, "utf16le"), ["malformed-record"], 0],
+  ["a byte order mark inside it", (note) => note.replace("{", "{\ufeff"), ["malformed-record"], 0],
+  ["a byte order mark before text that is not JSON", () => "\ufeffjunk\n", ["malformed-record"], 0],
+  ["a byte order mark alone", () => "\ufeff", ["malformed-record"], 0],
+  ["a byte order mark before an empty container", () => `\ufeff${EMPTY_CONTAINER}`, [], 0],
+  ["a byte order mark before a container of another schema", () => '\ufeff{"schema":"other.note/v1","records":[]}', ["unknown-schema"], 0],
+  ["line feeds that take it to the byte bound", (note) => note + "\n".repeat(NOTE_BYTES - note.length), [], 1],
+  ["line feeds that take it a byte over the bound", (note) => note + "\n".repeat(NOTE_BYTES + 1 - note.length), ["oversize-record"], 0],
+  ["line feeds that alone fill the byte bound", (note) => note + "\n".repeat(NOTE_BYTES), ["oversize-record"], 0],
+  // Each of these bytes is decoded as U+FFFD, whose UTF-8 is three bytes, so
+  // the decoded text is over the bound and the note is not.
+  ["bytes that are not UTF-8 in a member no reader looks at", (note) => Buffer.concat([Buffer.from(note.replace(/\}\s*$/, ',"other":"')), Buffer.alloc(NOTE_BYTES / 2, 0xff), Buffer.from('"}')]), [], 1],
+  // The copy reads these from containers it makes, which are longer than the
+  // notes: by what decoding adds, and, in SHA-1, by its longer IDs.
+  ["bytes that are not UTF-8 in its record", (note) => inRecord(note, Buffer.alloc(NOTE_BYTES / 2, 0xff)), [], 1],
+  ["a record that takes it to the byte bound", (note) => inRecord(note, "x".repeat(NOTE_BYTES - inRecord(note, "").length)), [], 1],
+];
+
+for (const format of ["sha1", "sha256"]) {
+  test(`a note's text is taken and measured alike by every reader, so the copy reports each note as the original does (${format})`, () => {
+    const history = makeSpelledNotes(format, AROUND_CASES.length, (commits) => AROUND_CASES.map(([, around], k) => [commits[k], around(holding(`prov_${k}`, commits[k]))]));
+    const translate = translator(history);
+    const commits = history.git("rev-list", "--reverse", "main").split("\n").map(translate);
+    for (const args of [["metadata", "status", "--json"], ["metadata", "validate", "--json"], ["metadata", "validate", "--strict", "--json"]]) {
+      const { expected, answered } = bothWithStatus(history, translate, args);
+      const report = JSON.parse(answered);
+      assert.deepEqual(report, asCopy(JSON.parse(expected), history), args.join(" "));
+      const { targetCount, records } = report.scopes.sharedPortable.notes;
+      assert.equal(targetCount, AROUND_CASES.length);
+      for (const [k, [name, , codes, count]] of AROUND_CASES.entries()) {
+        assert.deepEqual(report.diagnostics.filter((item) => item.subject === commits[k]).map((item) => item.code), codes, name);
+        assert.equal(records.filter((record) => record.attachment === commits[k]).length, count, name);
+      }
+    }
+    // Every reader of records reads the ones the report counts. The original's
+    // `receipts` also shows a note that is not JSON, which the copy reports as
+    // malformed and leaves out.
+    const shown = AROUND_CASES.flatMap(([, , , count], k) => (count === 1 ? [`prov_${k}`] : []));
+    for (const [args, ids] of [
+      [["provenance", "--all", "--json"], (answer) => JSON.stringify(answer).match(/prov_\d+/g)],
+      [["receipts", "--json"], (answer) => answer.map((record) => record.id ?? record.type)],
+    ]) {
+      const { expected, answered } = both(history, translate, args);
+      const wanted = JSON.parse(expected);
+      assert.deepEqual(JSON.parse(answered), Array.isArray(wanted) ? wanted.filter((record) => record.type !== "legacy-note") : wanted, args.join(" "));
+      assert.deepEqual([...new Set(ids(JSON.parse(answered)))].sort(), [...shown].sort(), args.join(" "));
+    }
+    // So a declaration meets the record the note already has, or none.
+    for (const [name, code] of [
+      ["a byte order mark before it", "already-exists"],
+      ["U+0085 before it", null],
+      ["line feeds that take it a byte over the bound", "resource-bound-exceeded"],
+      ["bytes that are not UTF-8 in its record", "already-exists"],
+      ["a record that takes it to the byte bound", "already-exists"],
+    ]) {
+      const commit = commits[AROUND_CASES.findIndex((each) => each[0] === name)];
+      const git = history.git("rev-list", "--reverse", "main").split("\n")[commits.indexOf(commit)];
+      const declare = (id) => ["provenance", "declare", id, "--authored-by", "A U Thor <author@example.com>", "--json"];
+      for (const answer of [cst(history.repo, declare(git), {}), cstWithoutGit(history.native, [...declare(commit), "--actor", "C O Mitter"])]) {
+        assert.equal(JSON.parse(answer.stdout).code ?? null, code, `${name}: ${answer.stdout.slice(0, 400)}`);
+      }
+    }
+    const checked = cst(history.native, ["fsck"]);
+    assert.equal(checked.status, 0, checked.stderr);
+  });
+}
+
 /**
  * Notes import cannot read (facts.md §3.3, reason 01) and one it can, the
  * control, each with the code the Git-backed `cst provenance declare` refuses it with,
@@ -950,7 +1047,8 @@ const UNREADABLE_CASES = [
   ["a container of another schema", '{"schema":"other.note/v1","records":[]}', "wrong-record-family"],
   ["a container of a later version", '{"schema":"causet.note/v2","records":[]}', "wrong-record-family"],
   ["a container over the record bound", JSON.stringify({ schema: "causet.note/v1", records: Array(4097).fill(0) }), "resource-bound-exceeded"],
-  ["text over the byte bound", "x".repeat(8388609), "resource-bound-exceeded"],
+  ["text over the byte bound", "x".repeat(NOTE_BYTES + 1), "resource-bound-exceeded"],
+  ["an empty container whose other members leave no room for a record", JSON.stringify({ schema: "causet.note/v1", records: [], other: "x".repeat(NOTE_BYTES - 100) }), "resource-bound-exceeded"],
   // Each control character is six bytes of JSON, so the note this makes is
   // over the byte bound though its text is not.
   ["text whose record would be over the byte bound", "\u0001".repeat(1500000), "resource-bound-exceeded"],
@@ -1079,13 +1177,13 @@ test("a review joins the text of a note import cannot read until it is undone, a
   assert.deepEqual(validate(), after, "an import of an unchanged original");
 
   // The record came first, so nothing could refuse it: both are reported,
-  // whether the note is no container or is text the record cannot join
-  // without going over the byte bound.
+  // whether the note is no container, is over the byte bound as it is
+  // stored, or is text the record cannot join without going over it.
   const empty = history.commits[0];
-  for (const note of ["[1]\n", "\u0001".repeat(1500000)]) {
+  for (const [note, code] of [["[1]\n", "malformed-record"], ["x" + " ".repeat(NOTE_BYTES), "oversize-record"], ["\u0001".repeat(1500000), "malformed-record"]]) {
     noteAndImport(history, empty, note);
     const beside = validate();
-    assert.deepEqual(at(beside.report, translate(empty)), [1, ["malformed-record"]]);
+    assert.deepEqual(at(beside.report, translate(empty)), [1, [code]]);
     assert.equal(beside.report.scopes.sharedPortable.notes.targetCount, targetCount + 1);
   }
 });
@@ -1093,7 +1191,7 @@ test("a review joins the text of a note import cannot read until it is undone, a
 test("a record that would take its commit's whole note over a container bound is refused on the copy, counting every record the note has", () => {
   const full = JSON.stringify({ schema: "causet.note/v1", records: Array(4096).fill(0) });
   // Room for one review beside the text, and not for four.
-  const nearly = "x".repeat(8388608 - 1000);
+  const nearly = "x".repeat(NOTE_BYTES - 1000);
   const history = makeSpelledNotes("sha1", 2, (commits) => [[commits[0], full], [commits[1], nearly]]);
   const translate = translator(history);
   const [first, second] = history.git("rev-list", "--reverse", "main").split("\n");
@@ -1143,7 +1241,7 @@ test("a record that takes its commit's whole note to exactly a container bound i
     assert.equal(size(note), Buffer.byteLength(shown), "a note is laid out as measured here");
     return note.records;
   });
-  const upTo = (...added) => 8388608 - (size({ schema: "causet.note/v1", records: [legacy, ...added] }) - 1);
+  const upTo = (...added) => NOTE_BYTES - (size({ schema: "causet.note/v1", records: [legacy, ...added] }) - 1);
 
   // The second commit's record names the first, and is no record of the first's.
   const carried = (commits) => JSON.stringify({ schema: "causet.note/v1", records: [{ ...declaration, id: "prov_carried", commit: commits[1], origin: "carried", carriedFrom: [commits[0]] }] });
@@ -1154,16 +1252,15 @@ test("a record that takes its commit's whole note to exactly a container bound i
     "x".repeat(upTo(declaration) + 1),
     "x".repeat(upTo(review, review)),
     "x".repeat(upTo(review, review) + 1),
-    // A rewrite measures the text it trimmed, until #563 has it measure the
-    // note, and so refuse this one on both sides.
-    "x" + " ".repeat(8388700),
+    // The bound measures the note, not the text trimmed from it (#563).
+    "x" + " ".repeat(NOTE_BYTES),
   ].map((text, k) => [commits[k], text]));
   const translate = translator(history);
   const commits = commitsOf(history);
   const outcome = ({ status, stdout }) => (status === 0 ? "written" : JSON.parse(stdout).code);
   const refused = "resource-bound-exceeded";
 
-  for (const [k, expected] of [[0, "written"], [2, "written"], [3, refused], [6, "written"]]) {
+  for (const [k, expected] of [[0, "written"], [2, "written"], [3, refused], [6, refused]]) {
     assert.equal(outcome(cst(history.repo, declare(commits[k], by.declaration), {})), expected, `commit ${k}, the original`);
     assert.equal(outcome(cst(history.native, [...declare(translate(commits[k]), by.declaration), "--actor", "C O Mitter"])), expected, `commit ${k}, the copy`);
   }
@@ -1176,8 +1273,8 @@ test("a record that takes its commit's whole note to exactly a container bound i
   const { scopes, diagnostics } = JSON.parse(cst(history.native, ["metadata", "validate", "--json"]).stdout);
   const { targetCount, records } = scopes.sharedPortable.notes;
   assert.equal(targetCount, 7);
-  assert.deepEqual(commits.map((commit) => records.filter((record) => record.attachment === translate(commit)).length), [4096, 1, 2, 0, 3, 2, 2]);
-  assert.ok(!diagnostics.some((item) => item.code === "oversize-record"));
+  assert.deepEqual(commits.map((commit) => records.filter((record) => record.attachment === translate(commit)).length), [4096, 1, 2, 0, 3, 2, 0]);
+  assert.deepEqual(diagnostics.filter((item) => item.code === "oversize-record").map((item) => item.subject), [translate(commits[6])]);
 });
 
 /**

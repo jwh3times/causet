@@ -6,7 +6,7 @@
 //! validation or formatting changing.
 //!
 //! The unit is a container of records with what it is attached to. Readers
-//! parse and judge its bytes themselves, as `metadata validate` diagnoses a
+//! parse and judge its text themselves, as `metadata validate` diagnoses a
 //! whole container. In a Git-backed repository the containers are the notes
 //! of `refs/notes/causet`, or of the legacy ref a repository still uses, read
 //! through the engine.
@@ -15,6 +15,7 @@ use causet_engine::engine;
 use causet_engine::errors::GitResult;
 use causet_engine::locations::names;
 use causet_engine::types::NoteEntry;
+use causet_model::note::NoteText;
 use std::collections::{HashMap, HashSet};
 
 /// One container of records and the object it is attached to.
@@ -24,8 +25,11 @@ pub struct Container {
   pub target: String,
   /// The container's own ID: a note blob's object ID over Git.
   pub id: String,
-  /// The container's bytes, or `None` when it is missing or is not a blob.
-  pub bytes: Option<Vec<u8>>,
+  /// What the container says, or `None` when it is missing or is not a
+  /// blob. A stored note's is taken by `NoteText::of`, which measures it; a
+  /// container a native repository makes of its facts is stored nowhere, so
+  /// the bound of a stored note says nothing of it.
+  pub note: Option<NoteText>,
 }
 
 /// A source of record containers.
@@ -74,20 +78,20 @@ impl<'a> Notes<'a> {
       }
     }
     let objects = engine::read_git_objects(&unique, self.cwd)?;
-    let blobs: HashMap<String, Option<Vec<u8>>> = unique
+    let notes: HashMap<String, Option<NoteText>> = unique
       .into_iter()
       .zip(objects.records)
       .map(|(note, object)| {
-        let blob = (object.exists && object.kind.as_deref() == Some("blob"))
-          .then(|| object.content.unwrap_or_default());
-        (note, blob)
+        let text = (object.exists && object.kind.as_deref() == Some("blob"))
+          .then(|| NoteText::of(&object.content.unwrap_or_default()));
+        (note, text)
       })
       .collect();
     Ok(
       entries
         .into_iter()
         .map(|entry| Container {
-          bytes: blobs.get(&entry.note).cloned().flatten(),
+          note: notes.get(&entry.note).cloned().flatten(),
           target: entry.target,
           id: entry.note,
         })
@@ -130,7 +134,7 @@ pub(crate) mod fake {
     Container {
       target: target.to_string(),
       id: format!("container-of-{target}"),
-      bytes: Some(text.as_bytes().to_vec()),
+      note: Some(NoteText::of(text.as_bytes())),
     }
   }
 

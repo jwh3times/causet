@@ -24,6 +24,7 @@ use causet_model::js::{
   to_number, truthy,
 };
 use causet_model::json::{JsString, Object, Value, js, lossy, parse, string, stringify, stringify_pretty};
+use causet_model::note::NoteText;
 use causet_model::schemas::{canonical_schema, schema_classification, validate_note_record, within_bound};
 use std::collections::{HashMap, HashSet};
 
@@ -1239,7 +1240,12 @@ fn verify_receipts(binding: &mut Binding, object_format: &str) -> GitResult<Valu
       results.push(report(false, false, false));
       continue;
     };
-    let Ok(container) = parse(&String::from_utf8_lossy(&blob.bytes)) else {
+    let NoteText::Text(text) = NoteText::of(&blob.bytes) else {
+      binding.problem(Message::new("the note blob for ").v(id).s(" exceeds the noteContainerBytes bound"));
+      results.push(report(true, false, false));
+      continue;
+    };
+    let Ok(container) = parse(&text) else {
       binding.problem(Message::new("the note blob for ").v(id).s(" is not valid JSON"));
       results.push(report(true, false, false));
       continue;
