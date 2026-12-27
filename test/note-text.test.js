@@ -179,6 +179,22 @@ test("a receipt in a note over the byte bound covers nothing in a merge plan, an
   const { status, report } = answer(repo, "verify-proof", file, "--offline");
   assert.equal(status, 1);
   assert.match(JSON.stringify(report), /the note blob for [^"]* exceeds the noteContainerBytes bound/);
+  assert.deepEqual(
+    report.binding.receipts,
+    [{ id: receipt.id, attachment: landingCommit, included: true, validates: false, absorbs: false }],
+    "the note is in the notes tree, and nothing is read from it",
+  );
+});
+
+test("a note of nothing but whitespace, a byte order mark included, holds no record, and other text is one legacy note without the whitespace around it", () => {
+  const { repo } = makeRepo();
+  const texts = [" \n", MARK, `${MARK}\r\n\t${MARK}`, `${MARK}written by hand\n`];
+  const targets = texts.map((text, k) => {
+    const target = commit(repo, `${k}.txt`, `${k}\n`);
+    setNote(repo, target, text);
+    return target;
+  });
+  assert.deepEqual(cst(repo, "receipts"), [{ type: "legacy-note", text: "written by hand", attachedTo: targets.at(-1) }]);
 });
 
 test("a note is read and written into at the byte bound as it is stored, and neither a byte over", () => {
