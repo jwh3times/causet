@@ -2,7 +2,8 @@
 //! (#420; ADR-0047 decision 12; docs/native-history/facts.md §4.2, §6). The
 //! report is the Git-backed one, made by the same validators over the same
 //! records: each current fact crosses the bridge as its Git record (§6), a
-//! parked fact as its bytes at its place, and the reads the inventory makes
+//! parked fact as its bytes at its place, or as what a rewrite of its note
+//! would keep where a record joins it (§5.6), and the reads the inventory makes
 //! are answered from the store, the ref snapshot and the fact log. Its Git
 //! IDs are then shown as the native IDs of what they name, as `cst
 //! provenance` shows them, and no Git process runs.
@@ -15,20 +16,20 @@
 
 use crate::metadata::{Diagnostics, Inventory, metadata_with, report_of, snapshot_of};
 use crate::native::{print, report};
-use crate::native_facts::current;
+use crate::native_facts::{current, git_form};
 use crate::native_revision::{Object as Kind, Repository};
+use crate::notes::blob_text;
+use crate::notes_write::rewritten_note;
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
 use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
 use causet_engine::types::{ObjectRecord, RefEntry};
 use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::Scope;
-use causet_history::notes::native_id_in;
 use causet_import::store_error;
 use causet_model::canonical::record_digest;
 use causet_model::js::{get, locale_compare};
 use causet_model::json::{self, Object, Value, string};
-use causet_model::schemas::object_id_fields;
 use causet_store::id::NativeId;
 use causet_store::objects::RefTarget;
 use std::cell::RefCell;
@@ -147,12 +148,14 @@ impl<'a> NativeInventory<'a> {
 
   /// The shared chain's current facts as note containers (facts.md §6): one
   /// for each attachment, holding its records' Git records and its parked
-  /// records' bytes, one for each note import could not read, and an empty
-  /// container as its note held it, where its attachment has no record: a
-  /// fact recorded natively since joins that note, as it would in Git.
+  /// records' bytes, and, where its attachment has no record, a note import
+  /// could not read and an empty container, each as its note held it. A fact
+  /// recorded natively since joins that note, as it would in Git
+  /// (`with_records`).
   fn read_shared(&mut self) -> GitResult<()> {
     let mut records: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut empty: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut unreadable: Vec<(String, NativeId, Vec<u8>)> = Vec::new();
     for (id, fact) in current(self.repository, Scope::Shared)? {
       match fact {
         Fact::Record { subject: Some(subject), record, names, .. } => {
@@ -163,7 +166,7 @@ impl<'a> NativeInventory<'a> {
         // A record no note held is not in a note container.
         Fact::Record { subject: None, .. } => {}
         Fact::Parked { reason: Reason::Unreadable, place, bytes, .. } => {
-          self.containers.push(Container { target: lossy(&place), id: id.hex(), bytes: Some(bytes) });
+          unreadable.push((lossy(&place), id, bytes));
         }
         Fact::Parked { reason: Reason::Empty, place, bytes, .. } => {
           empty.insert(lossy(&place), bytes);
@@ -175,6 +178,14 @@ impl<'a> NativeInventory<'a> {
           }
           records.entry(place).or_default().push(lossy(&bytes));
         }
+      }
+    }
+    for (attachment, id, bytes) in unreadable {
+      match records.get(&attachment).and_then(|texts| with_records(&attachment, &bytes, texts)) {
+        Some(whole) => {
+          records.insert(attachment, whole);
+        }
+        None => self.containers.push(Container { target: attachment, id: id.hex(), bytes: Some(bytes) }),
       }
     }
     for (attachment, bytes) in empty {
@@ -212,40 +223,10 @@ impl<'a> NativeInventory<'a> {
     Ok(())
   }
 
-  /// A fact's record as its Git record (facts.md §6): each native ID, which
-  /// the fact's `names` list, the Git ID of what it names, a Git ID import
-  /// kept as it is, and a resolution's stages in the order cst writes them.
+  /// A fact's record as its Git record (facts.md §6): its IDs Git's, and a
+  /// resolution's stages in the order cst writes them.
   fn git_record(&self, record: &[u8], names: &[NativeId]) -> GitResult<Value> {
-    let value = json::parse(&lossy(record))
-      .map_err(|why| crate::native_repository::corrupt(format!("a fact's record is not JSON: {why}")))?;
-    let schema = match get(Some(&value), "schema") {
-      Some(Value::String(units)) => json::lossy(units),
-      _ => String::new(),
-    };
-    let fields: HashSet<&str> = object_id_fields(&schema).iter().copied().collect();
-    Ok(in_writer_order(self.to_git(&value, "", &fields, names)?))
-  }
-
-  fn to_git(&self, value: &Value, path: &str, fields: &HashSet<&str>, names: &[NativeId]) -> GitResult<Value> {
-    Ok(match value {
-      Value::String(units) if fields.contains(path) => {
-        match native_id_in(&json::lossy(units), names) {
-          Some(native) => string(&self.repository.git_id(&native)?),
-          None => value.clone(),
-        }
-      }
-      Value::Array(items) => Value::Array(items.iter().map(|item| self.to_git(item, path, fields, names)).collect::<GitResult<_>>()?),
-      Value::Object(object) => {
-        let mut copy = Object::new();
-        for key in object.keys() {
-          let name = json::lossy(key);
-          let child = if path.is_empty() { name } else { format!("{path}.{name}") };
-          copy.insert(key.clone(), self.to_git(object.get_units(key).expect("a key it lists"), &child, fields, names)?);
-        }
-        Value::Object(copy)
-      }
-      other => other.clone(),
-    })
+    Ok(in_writer_order(git_form(self.repository, record, names)?))
   }
 
   /// What an expression names, as `git cat-file --batch` reads it: its Git
@@ -359,6 +340,24 @@ impl<'a> NativeInventory<'a> {
       }
       other => other,
     })
+  }
+}
+
+/// The JSON text of each record of the note a rewrite makes of one import
+/// could not read, when it adds `records` to it as the Git-backed command
+/// does (facts.md §5.6): first a `legacy-note` holding the note's text, which
+/// is not JSON, or none for text that is only whitespace, then `records`.
+/// `None` when that rewrite is refused, so the records cannot join the note.
+fn with_records(attachment: &str, note: &[u8], records: &[String]) -> Option<Vec<String>> {
+  let records: Vec<Value> = records.iter().map(|record| json::parse(record).ok()).collect::<Option<_>>()?;
+  let add = |mut held: Vec<Value>| {
+    held.extend(records);
+    Ok(held)
+  };
+  let whole = rewritten_note(attachment, &blob_text(note), add, String::new).ok()?;
+  match whole.get("records") {
+    Some(Value::Array(records)) => Some(records.iter().map(json::stringify).collect()),
+    _ => None,
   }
 }
 

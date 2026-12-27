@@ -995,7 +995,10 @@ Git-backed command does, and `cst provenance review <commit>` records a
 review beside the provenance a commit has, its reviewer the actor; each
 writes a provenance fact, one fact-log entry and one operation, names who
 recorded it with `--actor` or `CAUSET_AGENT`, and refuses an operation's ID
-for its commit. A fact recorded natively outlives a re-import, which
+for its commit. Each also refuses, with the same code, where the Git-backed
+`cst provenance declare` would not write the record into the commit's note:
+one that is JSON but no note container, or that is over a container bound or
+would be with the record. A fact recorded natively outlives a re-import, which
 carries it onto the original's facts
 ([recording facts natively](docs/native-history/facts.md#44-recording-facts-natively)).
 `cst op log [-n <n>]` lists the operations, newest first, and

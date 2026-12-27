@@ -40,7 +40,7 @@ pub fn note_records(text: &str) -> Vec<Value> {
 }
 
 /// A note blob's text as the readers see it: decoded and trimmed.
-fn blob_text(content: &[u8]) -> String {
+pub(crate) fn blob_text(content: &[u8]) -> String {
   text::trim(&String::from_utf8_lossy(content)).to_string()
 }
 
