@@ -15,6 +15,7 @@ use causet_engine::{engine, metrics, text};
 use causet_model::canonical::legacy_canonical_json;
 use causet_model::js::{get, nullish, same_value_zero, strict_equals, text as js_text, to_js_string};
 use causet_model::json::{Object, Value, lossy, parse, string, stringify, stringify_pretty};
+use causet_model::note::NoteText;
 use causet_model::schemas::{canonical_schema, referenced_objects, within_bound};
 
 const NOTE_CONTAINER_SCHEMA: &str = "causet.note/v1";
@@ -422,8 +423,15 @@ fn import_preview(envelope: &Envelope, incoming: &Incoming, cwd: &str, park_conf
 
 /// `readRecordsFromNoteRef(ref, attachment, cwd)`.
 fn read_records_from_note_ref(name: &str, attachment: &str, cwd: &str) -> GitResult<Vec<Value>> {
-  let Some(note) = engine::read_note_text(name, attachment, cwd)?.filter(|note| !note.is_empty()) else {
-    return Ok(Vec::new());
+  let note = match engine::read_note_text(name, attachment, cwd)?.unwrap_or_default() {
+    NoteText::Oversize => {
+      return Err(GitError::new(
+        "resource-bound-exceeded",
+        format!("Cannot merge into the existing note on '{attachment}', which exceeds the noteContainerBytes bound."),
+      ));
+    }
+    NoteText::Text(text) if text.is_empty() => return Ok(Vec::new()),
+    NoteText::Text(text) => text,
   };
   let parsed = parse(&note).map_err(|_| {
     GitError::new("malformed-input", format!("Cannot merge malformed existing note on '{attachment}'."))

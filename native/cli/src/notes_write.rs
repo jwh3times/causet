@@ -9,6 +9,7 @@ use causet_engine::process::{RunOptions, run_git};
 use causet_engine::{engine, text};
 use causet_model::js::get;
 use causet_model::json::{Object, Value, lossy, parse, string, stringify, stringify_pretty};
+use causet_model::note::NoteText;
 use causet_model::registry::RESOURCE_BOUNDS;
 use causet_model::schemas::{canonical_schema, referenced_objects, validate_note_record, within_bound};
 use causet_model::tree_mode::git_mode;
@@ -220,12 +221,12 @@ fn empty_note() -> Object {
 
 /// `classifyNoteText(text)`: the container a rewrite of a note starts from,
 /// and what the note's text is.
-fn classify_note_text(text: &str) -> (Object, NoteKind) {
+fn classify_note_text(text: &NoteText) -> (Object, NoteKind) {
+  let NoteText::Text(text) = text else {
+    return (empty_note(), NoteKind::Oversize);
+  };
   if text.is_empty() {
     return (empty_note(), NoteKind::Empty);
-  }
-  if !within_bound("noteContainerBytes", text.len() as u64) {
-    return (empty_note(), NoteKind::Oversize);
   }
   let Ok(parsed) = parse(text) else {
     let mut legacy = Object::new();
@@ -698,7 +699,7 @@ pub fn replace_note_record(commit: &str, record_id: &str, replacement: &Value, c
 /// container adds.
 pub(crate) fn rewritten_note(
   commit: &str,
-  text: &str,
+  text: &NoteText,
   transform: impl FnOnce(Vec<Value>) -> GitResult<Vec<Value>>,
   foreign: impl FnOnce() -> String,
 ) -> GitResult<Object> {

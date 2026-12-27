@@ -13,6 +13,7 @@ use crate::metrics::{self, Fallback};
 use crate::types::*;
 use crate::{git, native};
 use causet_model::json::{Value, object, string};
+use causet_model::note::NoteText;
 use std::cell::Cell;
 
 /// Why a backend did not answer.
@@ -108,7 +109,7 @@ catalog! {
   "symbolicRef" => fn symbolic_ref(name: &str, cwd: &str, short: bool) -> Option<String>;
   "pseudoRefTarget" => fn pseudo_ref_target(name: &str, cwd: &str) -> Option<String>;
   "listNoteEntries" => fn list_note_entries(notes_ref: &str, cwd: &str) -> Vec<NoteEntry>;
-  "readNoteText" => fn read_note_text(notes_ref: &str, target: &str, cwd: &str) -> Option<String>;
+  "readNoteText" => fn read_note_text(notes_ref: &str, target: &str, cwd: &str) -> Option<NoteText>;
   // Worktree, index, and status
   "workspaceStatus" => fn workspace_status(cwd: &str) -> WorkspaceStatus;
   "porcelainStatus" => fn porcelain_status(cwd: &str, nul_terminated: bool) -> String;

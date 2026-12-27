@@ -18,7 +18,6 @@ use crate::metadata::{Diagnostics, Inventory, metadata_with, report_of, snapshot
 use crate::native::{print, report};
 use crate::native_facts::{current, git_form};
 use crate::native_revision::{Object as Kind, Repository};
-use crate::notes::blob_text;
 use crate::notes_write::rewritten_note;
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
@@ -30,6 +29,7 @@ use causet_import::store_error;
 use causet_model::canonical::record_digest;
 use causet_model::js::{get, locale_compare};
 use causet_model::json::{self, Object, Value, string};
+use causet_model::note::NoteText;
 use causet_store::id::NativeId;
 use causet_store::objects::RefTarget;
 use std::cell::RefCell;
@@ -185,17 +185,17 @@ impl<'a> NativeInventory<'a> {
         Some(whole) => {
           records.insert(attachment, whole);
         }
-        None => self.containers.push(Container { target: attachment, id: id.hex(), bytes: Some(bytes) }),
+        None => self.containers.push(Container { target: attachment, id: id.hex(), note: Some(NoteText::of(&bytes)) }),
       }
     }
     for (attachment, bytes) in empty {
       if !records.contains_key(&attachment) {
-        self.containers.push(Container { id: attachment.clone(), target: attachment, bytes: Some(bytes) });
+        self.containers.push(Container { id: attachment.clone(), target: attachment, note: Some(NoteText::of(&bytes)) });
       }
     }
     for (attachment, texts) in records {
       let note = format!("{{\"schema\":\"causet.note/v1\",\"records\":[{}]}}", texts.join(","));
-      self.containers.push(Container { id: attachment.clone(), target: attachment, bytes: Some(note.into_bytes()) });
+      self.containers.push(Container { id: attachment.clone(), target: attachment, note: Some(NoteText::Text(note)) });
     }
     Ok(())
   }
@@ -354,7 +354,7 @@ fn with_records(attachment: &str, note: &[u8], records: &[String]) -> Option<Vec
     held.extend(records);
     Ok(held)
   };
-  let whole = rewritten_note(attachment, &blob_text(note), add, String::new).ok()?;
+  let whole = rewritten_note(attachment, &NoteText::of(note), add, String::new).ok()?;
   match whole.get("records") {
     Some(Value::Array(records)) => Some(records.iter().map(json::stringify).collect()),
     _ => None,

@@ -15,6 +15,7 @@ use crate::fact::{Cause, Fact, Reason, SECOND_COPY};
 use crate::signature::Signature;
 use causet_model::canonical::canonical_json;
 use causet_model::json::{self, Object, Value};
+use causet_model::note::NoteText;
 use causet_model::schemas::{canonical_schema, object_id_fields, referenced_objects, validate_note_record, within_bound};
 use causet_store::id::NativeId;
 use std::collections::{HashMap, HashSet};
@@ -104,24 +105,14 @@ pub fn facts_of_notes(
   facts
 }
 
-/// JavaScript's `String.prototype.trim`, as the Git-backed reader trims a
-/// note's text.
-fn trimmed(text: &str) -> &str {
-  text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-}
-
 /// A readable container's records, each with its JSON text as the note
 /// holds it, or `None` for a note that is not one: over the note container
-/// bounds, not JSON, or not a `causet.note/v1` container (§5.2, 1). The
-/// bytes are decoded as the Git-backed reader decodes them, with
-/// replacement.
+/// bounds, not JSON, or not a `causet.note/v1` container (§5.2, 1).
 fn records_of(bytes: &[u8]) -> Option<Vec<(Value, Vec<u8>)>> {
-  let decoded = String::from_utf8_lossy(bytes);
-  let text = trimmed(&decoded);
-  if !within_bound("noteContainerBytes", text.len() as u64) {
+  let NoteText::Text(text) = NoteText::of(bytes) else {
     return None;
-  }
-  let parsed = json::parse(text).ok()?;
+  };
+  let parsed = json::parse(&text).ok()?;
   let schema = canonical_schema(&member_text(&parsed, "schema")?);
   let Some(Value::Array(records)) = causet_model::js::get(Some(&parsed), "records") else {
     return None;

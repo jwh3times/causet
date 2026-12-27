@@ -22,7 +22,7 @@ use crate::native_log;
 use crate::native_operations::{self, ActorOptions};
 use crate::native_repository::{bytes_of, corrupt};
 use crate::native_revision::{Namer, Repository};
-use crate::notes::{NOTE_SCHEMA, blob_text};
+use crate::notes::NOTE_SCHEMA;
 use crate::notes_write::rewritten_note;
 use crate::parsed::Parsed;
 use crate::provenance::{CommitReads, PROVENANCE_SCHEMA};
@@ -37,6 +37,7 @@ use causet_import::store_error;
 use causet_model::canonical::canonical_json;
 use causet_model::js::get;
 use causet_model::json::{self, Object as JsonObject, Value};
+use causet_model::note::NoteText;
 use causet_model::schemas::object_id_fields;
 use causet_store::id::{NativeId, Type};
 use std::collections::{BTreeMap, HashSet};
@@ -68,7 +69,7 @@ impl<'a> FactLog<'a> {
         Err(error) if error.code == "not-found" => subject.hex(),
         Err(error) => return Err(error),
       };
-      containers.push((order, Container { target: subject.hex(), id: subject.hex(), bytes: Some(text.into_bytes()) }));
+      containers.push((order, Container { target: subject.hex(), id: subject.hex(), note: Some(NoteText::Text(text)) }));
     }
     containers.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(containers.into_iter().map(|(_, container)| container).collect())
@@ -313,9 +314,10 @@ fn change_of(repository: &Repository, commit: &NativeId) -> GitResult<Option<Str
 /// Refuses to record `record` on `commit` where Git-backed cst would refuse to
 /// write it into the note the commit has, with the same code (facts.md §4.4,
 /// #566): a note that is JSON but no note container, or one that is over a
-/// container bound or that the record would take over it. The note measured
-/// is the whole one: the text import could not read, if any, and every
-/// current record of the commit, those recorded here included.
+/// container bound or that the record would take over it. What is measured is
+/// what the Git-backed cst measures: the note as it was stored, when no
+/// record is read from it, and the note a rewrite would make of that text and
+/// every current record of the commit, those recorded here included.
 fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value) -> GitResult<()> {
   // A note is on a Git object, so a commit with no Git ID has none.
   let git = match repository.git_id(commit) {
@@ -325,11 +327,11 @@ fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value)
   };
   let catalogs = Catalogs::of(&repository.store, &repository.view.heads());
   let read = |id: &NativeId| Fact::read(&repository.store, id).map_err(store_error);
-  let mut unreadable: Vec<String> = Vec::new();
+  let mut notes: Vec<NoteText> = Vec::new();
   let mut held: Vec<Value> = Vec::new();
   for id in catalogs.facts_parked_at(git.as_bytes()).map_err(store_error)? {
     match read(&id)? {
-      Fact::Parked { reason: Reason::Unreadable, bytes, .. } => unreadable.push(blob_text(&bytes)),
+      Fact::Parked { reason: Reason::Unreadable | Reason::Empty, bytes, .. } => notes.push(NoteText::of(&bytes)),
       Fact::Parked { reason: Reason::Untaken(_) | Reason::Repeated(_), bytes, .. } => held.push(parsed_record(&bytes)?),
       _ => {}
     }
@@ -347,10 +349,10 @@ fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value)
     members.set("commit", json::string(&git));
   }
   held.push(added);
-  if unreadable.is_empty() {
-    unreadable.push(String::new());
+  if notes.is_empty() {
+    notes.push(NoteText::default());
   }
-  for text in unreadable {
+  for text in notes {
     rewritten_note(
       &commit.hex(),
       &text,

@@ -13,6 +13,7 @@ pub mod errors;
 pub mod ids;
 pub mod js;
 pub mod json;
+pub mod note;
 pub mod registry;
 pub mod schemas;
 pub mod sha256;
