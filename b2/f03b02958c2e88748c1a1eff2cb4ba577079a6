@@ -1,0 +1,31 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my5eivfc0a945511c3f5",
+      "mode": "compact",
+      "sourceRef": "fix/566-native-declaration-beside-unreadable-note",
+      "sourceHead": "15d9a3d26e5fd60f133b576178850ecd6f8a6416",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "5ee2925bdd4266b2078b96b7bb3bc47573fe8f57",
+      "landingCommit": "b2f03b02958c2e88748c1a1eff2cb4ba577079a6",
+      "base": "5ee2925bdd4266b2078b96b7bb3bc47573fe8f57",
+      "absorbedCommits": [
+        "e80744eaec4877df375a1c15ba8d60d52107d226",
+        "c6d5c4de96a747e2edb95e7a2943ff152f3c4364",
+        "f70a1803d5cd5292650d4d644cb0ddd7cfbf1dbd",
+        "15d9a3d26e5fd60f133b576178850ecd6f8a6416"
+      ],
+      "absorbedChanges": [
+        "ch_0my4na2i8433ff1b0433b",
+        "ch_0my4omv82d413afd38004",
+        "ch_0my58p57t829f45ee42f7",
+        "ch_0my58p5uqc0c744be4787"
+      ],
+      "resultTree": "a1bf96d806e1d52ec91ecd6a4349f76df37ea540",
+      "createdAt": "2026-12-27T05:22:15.676Z"
+    }
+  ]
+}
