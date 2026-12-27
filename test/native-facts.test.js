@@ -1016,6 +1016,7 @@ for (const format of ["sha1", "sha256"]) {
       assert.equal(copy.code, code, name);
       assert.equal(copy.message, translate(original.message), name);
       assert.doesNotMatch(copy.details, /git notes/, `${name}: no Git command inspects a native repository`);
+      if (code === "wrong-record-family") assert.match(copy.details, /import it again/, name);
       const reviewed = cstWithoutGit(history.native, ["provenance", "review", native, "--actor", "R E Viewer", "--json"]);
       assert.equal(reviewed.status, 1, name);
       assert.equal(JSON.parse(reviewed.stdout).code, code, `${name}: a review`);
@@ -1065,10 +1066,10 @@ test("a review joins the text of a note import cannot read until it is undone, a
   assert.deepEqual(validate(), before, "after the undo");
 
   // A review joins what a declaration joins, in every note it is written into.
-  for (const [name, , code] of UNREADABLE_CASES.filter(([, , code]) => code === null)) {
+  for (const [name] of UNREADABLE_CASES.filter(([, , code]) => code === null)) {
     const commit = translate(history.commits[UNREADABLE_CASES.findIndex((each) => each[0] === name)]);
     const legacy = name.startsWith("not JSON") ? 1 : 0;
-    assert.deepEqual(at(review(commit).report, commit), [1 + legacy, legacy ? ["unknown-schema"] : []], `${name}, ${code}`);
+    assert.deepEqual(at(review(commit).report, commit), [1 + legacy, legacy ? ["unknown-schema"] : []], name);
   }
   const after = validate();
   const { targetCount } = before.report.scopes.sharedPortable.notes;
@@ -1122,6 +1123,61 @@ test("a record that would take its commit's whole note over a container bound is
     assert.equal(refusal(refused).code, "resource-bound-exceeded");
   }
   assert.deepEqual(counts(), [4096 + 1 + written, 0], "each review written is reported beside the text");
+});
+
+test("a record that takes its commit's whole note to exactly a container bound is written on the copy, and one that takes it a byte over is refused", () => {
+  const commitsOf = (history) => history.git("rev-list", "--reverse", "main").split("\n");
+  const by = { declaration: ["--generated-by", "example-model"], review: ["--reviewed-by", "reviewer-one"] };
+  const declare = (commit, who) => ["provenance", "declare", commit, ...who, "--json"];
+  const size = (note) => Buffer.byteLength(JSON.stringify(note, null, 2)) + 1;
+
+  // How long a text takes the note Git-backed cst makes of it and `added`,
+  // records it wrote beside a text of one byte, to the byte bound.
+  const sample = makeSpelledNotes("sha1", 2, (commits) => commits.map((commit) => [commit, "x"]));
+  const [[legacy, declaration], [, review]] = [by.declaration, by.review].map((who, k) => {
+    const commit = commitsOf(sample)[k];
+    const declared = cst(sample.repo, declare(commit, who), {});
+    assert.equal(declared.status, 0, declared.stdout);
+    const shown = sample.run(["notes", "--ref=causet", "show", commit]).toString();
+    const note = JSON.parse(shown);
+    assert.equal(size(note), Buffer.byteLength(shown), "a note is laid out as measured here");
+    return note.records;
+  });
+  const upTo = (...added) => 8388608 - (size({ schema: "causet.note/v1", records: [legacy, ...added] }) - 1);
+
+  // The second commit's record names the first, and is no record of the first's.
+  const carried = (commits) => JSON.stringify({ schema: "causet.note/v1", records: [{ ...declaration, id: "prov_carried", commit: commits[1], origin: "carried", carriedFrom: [commits[0]] }] });
+  const history = makeSpelledNotes("sha1", 7, (commits) => [
+    JSON.stringify({ schema: "causet.note/v1", records: Array(4095).fill(0) }),
+    carried(commits),
+    "x".repeat(upTo(declaration)),
+    "x".repeat(upTo(declaration) + 1),
+    "x".repeat(upTo(review, review)),
+    "x".repeat(upTo(review, review) + 1),
+    // A rewrite measures the text it trimmed, until #563 has it measure the
+    // note, and so refuse this one on both sides.
+    "x" + " ".repeat(8388700),
+  ].map((text, k) => [commits[k], text]));
+  const translate = translator(history);
+  const commits = commitsOf(history);
+  const outcome = ({ status, stdout }) => (status === 0 ? "written" : JSON.parse(stdout).code);
+  const refused = "resource-bound-exceeded";
+
+  for (const [k, expected] of [[0, "written"], [2, "written"], [3, refused], [6, "written"]]) {
+    assert.equal(outcome(cst(history.repo, declare(commits[k], by.declaration), {})), expected, `commit ${k}, the original`);
+    assert.equal(outcome(cst(history.native, [...declare(translate(commits[k]), by.declaration), "--actor", "C O Mitter"])), expected, `commit ${k}, the copy`);
+  }
+  for (const [k, expected] of [[4, ["written", "written"]], [5, ["written", refused]]]) {
+    const reviews = ["reviewer-one", "reviewer-two"].map((name) => outcome(cst(history.native, ["provenance", "review", translate(commits[k]), "--actor", name, "--json"])));
+    assert.deepEqual(reviews, expected, `commit ${k}, two reviews on the copy`);
+  }
+
+  // Each note at a bound is one note still, with every record written to it.
+  const { scopes, diagnostics } = JSON.parse(cst(history.native, ["metadata", "validate", "--json"]).stdout);
+  const { targetCount, records } = scopes.sharedPortable.notes;
+  assert.equal(targetCount, 7);
+  assert.deepEqual(commits.map((commit) => records.filter((record) => record.attachment === translate(commit)).length), [4096, 1, 2, 0, 3, 2, 2]);
+  assert.ok(!diagnostics.some((item) => item.code === "oversize-record"));
 });
 
 /**
