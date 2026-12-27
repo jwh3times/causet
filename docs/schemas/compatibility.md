@@ -285,7 +285,7 @@ around a note's container is no part of it and is ignored, as ECMAScript's
 | Bound | Bytes or count | Applies to | On excess |
 | --- | --- | --- | --- |
 | `noteContainerBytes` | 8388608 | One `refs/notes/causet` note blob, and one `refs/causet/quarantine/**` parked-record blob | Quarantine: no records, `oversize-record` warning from `cst metadata status`, and `appendNote` refuses to rewrite it, `cst metadata import` to merge into it, a reconciliation or rebase to look in it for a resolution retained before, and `cst verify-proof` a proof that rests on it. A parked blob over the bound is reported by `cst metadata status` and refused by `cst metadata dispose`; parking a record that would cross it is refused |
-| `noteContainerRecords` | 4096 | Records in one note container | Quarantine, as above; an append that would cross the bound is refused |
+| `noteContainerRecords` | 4096 | Records in one note container | Quarantine: no records, the same `oversize-record` warning, and `appendNote` refuses to rewrite it; an append that would cross the bound is refused |
 | `localStateBytes` | 67108864 | One `vcs-lab/**` JSON file in the git or common directory | Refuse before reading the file |
 | `specManifestBytes` | 8388608 | One `.causet/specs/**` manifest, in the working tree or at a revision | Refuse |
 | `envelopeManifestBytes` | 16777216 | `manifest.json` of a metadata envelope | Refuse |

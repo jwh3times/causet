@@ -161,10 +161,10 @@ fact; import parks it (§3.3).
 | `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
 
 `00` and `06`–`ff` are corrupt. The attachment's Git ID is the note's path
-with its fan-out removed, in lowercase hex. A record's JSON text is the bytes
-of its element of the container's `records` array, from its first byte to
-its last. A parked fact is never translated, names nothing, and has no
-actor.
+with its fan-out removed, in lowercase hex. A record's JSON text is its
+element of the container's `records` array in the note's text (§5.2), from
+its first byte to its last. A parked fact is never translated, names nothing,
+and has no actor.
 
 A parked fact of reason `02` holds its **cause**, the byte after its reason:
 why import could not take the record. It is the first of these checks the
@@ -424,10 +424,9 @@ of a commit.
   rewrite would make of its text and every current record of the commit,
   those recorded here included. They do not measure what no fact holds: the
   members beside `records` of a container whose records import read. This
-  refusal comes after `already-exists`.
-  Beside a note that is not JSON, or is only whitespace, the fact is
-  recorded as beside no note: it retires nothing, and the inventory (§5.6)
-  and the bridge (§6) join the two (#566).
+  refusal comes after `already-exists`. Beside a note that is not JSON, or is
+  only whitespace, the fact is recorded as beside no note: it retires
+  nothing, and the inventory (§5.6) and the bridge (§6) join the two (#566).
 - **Output:** the document the Git-backed `cst provenance declare` prints,
   `commit`, `changeId` and `provenance`, its IDs native, with `operation`,
   the ID of the operation written. A refusal under `--json` is the failure
@@ -622,17 +621,17 @@ Git-backed report with the same validators, over the same records:
   `{"type":"legacy-note","text":…}`, before the others: its text is the
   note's (§5.2), and a note that is only whitespace adds no record. A note
   of reason `01` that the records cannot join, as §4.4 has it, stays a note
-  of its own beside theirs. That happens when a record was there before the note, when records
-  written at the same time cross a bound only together, since each write
-  measures the view it started from, or when an earlier build wrote the
-  record (#566). A container the copy makes of records is stored nowhere, so
-  `noteContainerBytes`, which measures a note as it is stored, does not
-  apply to it: its records are read however long native IDs or decoding made
-  them (#563). `noteContainerRecords` does apply. A parked fact of reason `02` or `03`
-  that the validators accept, such as a record holding a fraction, is
-  reported unused with a `parked-fact` warning naming its reason, since no
-  reader uses it (§3.3). Beside its `attachment`, the warning carries the
-  reason as a property, `reason`, its two digits as a string (`"02"` or
+  of its own beside theirs. That happens when a record was there before the
+  note, when records written at the same time cross a bound only together,
+  since each write measures the view it started from, or when an earlier
+  build wrote the record (#566). A container the copy makes of records is
+  stored nowhere, so `noteContainerBytes`, which measures a note as it is
+  stored, does not apply to it: its records are read however long native IDs
+  or decoding made them (#563). `noteContainerRecords` does apply. A parked
+  fact of reason `02` or `03` that the validators accept, such as a record
+  holding a fraction, is reported unused with a `parked-fact` warning naming
+  its reason, since no reader uses it (§3.3). Beside its `attachment`, the
+  warning carries the reason as a property, `reason`, its two digits as a string (`"02"` or
   `"03"`), so a reader need not parse the message for it. A reason-`02`
   warning also carries the cause by its name, `cause` (`"non-canonical"`),
   and its message names it, as in "reason 02, a record import cannot take:
