@@ -610,8 +610,10 @@ Git-backed report with the same validators, over the same records:
   `{"type":"legacy-note","text":…}`, before the others: its text is the note's
   bytes decoded as UTF-8, with replacement, and trimmed, and a note that is
   only whitespace adds no record. A note the records cannot join, as §4.4
-  has it, stays a note of its own beside theirs. That happens only when a
-  record was there first, or an earlier build recorded it (#566). A
+  has it, stays a note of its own beside theirs. That happens when a record
+  was there before the note, when records written at the same time cross a
+  bound only together, since each write measures the view it started from,
+  or when an earlier build wrote the record (#566). A
   parked fact of reason `02` or `03`
   that the validators accept, such as a record holding a fraction, is
   reported unused with a `parked-fact` warning naming its reason, since no
