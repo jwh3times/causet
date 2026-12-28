@@ -4,7 +4,7 @@
 
 use crate::metadata::{full_snapshot, parsed_parked_ref, read_dispositions};
 use crate::notes_write::replace_note_record;
-use crate::record_source::Notes;
+use crate::record_source::{Notes, RecordSource};
 use crate::store::ensure_lab_runtime;
 use causet_engine::errors::{GitError, GitResult};
 use causet_engine::locations::{local_ref, names, ref_family};
@@ -163,21 +163,27 @@ fn take_parked_resolution(parked: &Parked, local: &[Value], root: &str) -> GitRe
     Some(own) if own != commit => own,
     _ => return Ok(None),
   };
-  // Its note goes with it, so the note must hold nothing else.
-  if local.iter().filter(|summary| js_text(get(Some(summary), "attachment")) == own).count() != 1 {
-    return Ok(None);
-  }
-  Ok(taking_commands(&name, &commit, &own, names(root)?.notes_ref, &parked.name))
+  // Its note goes with it: a note on a commit no branch holds would stop every
+  // other clone's push. So say when the note holds anything else.
+  let resolution_alone = local.iter().filter(|summary| js_text(get(Some(summary), "attachment")) == own).count() == 1;
+  let holds_more = !resolution_alone && !Notes::at(root).containers_for(std::slice::from_ref(&own))?.is_empty();
+  Ok(taking_commands(&name, &commit, &own, names(root)?.notes_ref, &parked.name, holds_more))
 }
 
 /// The commands that move `name` from `own` to the parked `commit`, or `None`
-/// where a remote's text would not be safe to paste into a shell.
-fn taking_commands(name: &str, commit: &str, own: &str, notes: &str, parked: &str) -> Option<String> {
+/// where a remote's text would not be safe to paste into a shell. A line
+/// before them says so where `own`'s note `holds_more` than the resolution.
+fn taking_commands(name: &str, commit: &str, own: &str, notes: &str, parked: &str, holds_more: bool) -> Option<String> {
   let plain =
     |text: &&str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/_-.".contains(&byte));
   [name, commit, parked].iter().all(plain).then(|| {
+    let warning = if holds_more {
+      format!("The note on this clone's own resolution holds more than the resolution, which goes with it: read it first with 'git notes --ref={notes} show {own}'.\n")
+    } else {
+      String::new()
+    };
     format!(
-      "This clone resolved the same conflict the same way, and keeps its own resolution at the ref the parked one names. A remote's resolution ref never moves, so take the parked one:\ngit update-ref {name} {commit} {own}\ngit notes --ref={notes} remove {own}\ngit update-ref -d {parked}\nThen run 'cst fetch' again."
+      "This clone resolved the same conflict the same way, and keeps its own resolution at the ref the parked one names. A remote's resolution ref never moves, so take the parked one.\n{warning}git update-ref {name} {commit} {own}\ngit notes --ref={notes} remove --ignore-missing {own}\ngit update-ref -d {parked}\nThen run 'cst fetch' again."
     )
   })
 }
@@ -395,7 +401,7 @@ mod tests {
   #[test]
   fn no_command_to_paste_carries_a_remotes_shell_syntax() {
     let (name, parked) = ("refs/causet/resolutions/ab12", "refs/causet/quarantine/resolution_1");
-    let commands = |name, commit, parked| taking_commands(name, commit, "cd34", "refs/notes/causet", parked);
+    let commands = |name, commit, parked| taking_commands(name, commit, "cd34", "refs/notes/causet", parked, false);
     assert!(commands(name, "ef56", parked).is_some_and(|said| said.contains("\ngit update-ref refs/causet/resolutions/ab12 ef56 cd34\n")));
     assert!(commands("refs/causet/resolutions/a;id", "ef56", parked).is_none());
     assert!(commands("refs/causet/resolutions/$(id)", "ef56", parked).is_none());

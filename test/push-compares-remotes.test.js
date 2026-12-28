@@ -63,6 +63,25 @@ test("a clone an earlier build marked as merged is compared by content", AT_ONCE
       await assertPushRefused(at, [short(at.a), "its text is not in this clone"]);
       fs.rmSync(at.two, { recursive: true, force: true, maxRetries: 5 });
     }),
+    t.test("notes whose tree this clone has lost", async () => {
+      const at = await start();
+      await cst(at.top, "clone", "-q", at.hub, at.two);
+      await work(at.two);
+      await setNote(at.hub, at.a, container([provenance(at.a, "old")]));
+      await mergeAsBefore(at);
+      loseObject(path.join(at.two, ".git"), await git(at.hub, ["rev-parse", `${NOTES}^{tree}`]));
+      const before = await refs(at.hub);
+      // What the hub would lose is not known, so nothing is sent.
+      for (const flags of [["--dry-run"], []]) {
+        const refused = await tryCst(at.two, "push", ...flags, "--json", "origin", "main");
+        assert.equal(refused.status, 1, refused.stdout);
+        const { error } = JSON.parse(refused.stdout);
+        assert.equal(error.code, "malformed-input", error.message);
+        assert.match(error.message, /A notes tree is missing or malformed/);
+        assert.equal(await refs(at.hub), before);
+      }
+      fs.rmSync(at.two, { recursive: true, force: true, maxRetries: 5 });
+    }),
     t.test("notes on other commits that make the same subtree", async () => {
       const at = await start();
       await cst(at.top, "clone", "-q", at.hub, at.two);

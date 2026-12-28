@@ -147,6 +147,23 @@ test("a record whose commit is not here is taken in once the commit arrives", AT
   ]);
 });
 
+test("a clone made without the texts of files takes in every record", async () => {
+  const at = await start();
+  await setNote(at.hub, at.a, container([provenance(at.a, "old")]));
+  await git(at.hub, ["config", "uploadpack.allowFilter", "true"]);
+  await git(at.hub, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+  const cloned = await report(at.top, "clone", "-q", "--no-local", "--filter=blob:none", at.hub, at.two);
+  assert.deepEqual([cloned.leftOut, cloned.merged.notes], [[], "merge"]);
+  assert.deepEqual(await ids(at.two, at.a), ["prov_old"]);
+  await work(at.two);
+  await setNote(at.hub, at.b, container([provenance(at.b, "newer")]));
+  await cst(at.two, "push", "-q", "origin", "main");
+  assert.deepEqual([await ids(at.hub, at.a), await ids(at.hub, at.b)], [["prov_old"], ["prov_newer"]]);
+  assert.equal(await git(at.two, ["config", "remote.origin.partialclonefilter"]), "blob:none", "it stays such a clone");
+  // The native-kind mode imports what a test leaves, and import refuses a partial clone (ADR-0045).
+  fs.rmSync(at.two, { recursive: true, force: true, maxRetries: 5 });
+});
+
 test("the refusal names the first few things and counts the rest, and is safe to print", async () => {
   const at = await start();
   const { id: _, ...unnamed } = provenance(at.a, "unnamed", LATER);
@@ -263,19 +280,25 @@ test("two clones that resolve one conflict alike can both push, once one takes t
   assert.equal(parked.status, 1, parked.stderr);
   const [name] = (await git(at.two, ["for-each-ref", "--format=%(refname)", "refs/causet/quarantine"])).split("\n");
   const id = name.split("/").at(-1);
-  // The commands remove the note on this clone's own resolution, so there are
-  // none while it holds anything else.
   const own = await git(at.two, ["for-each-ref", "--format=%(objectname)", "refs/causet/resolutions"]);
+  const told = async (flag, also) => {
+    const { status, stderr } = await tryCst(at.two, "metadata", "dispose", id, flag);
+    assert.equal(status, 1);
+    // They remove the note on this clone's own resolution, and say so when
+    // that takes anything else with it.
+    assert.equal(stderr.includes(`holds more than the resolution, which goes with it: read it first with 'git notes --ref=${NOTES} show ${own}'`), also, stderr);
+    const commands = stderr.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("git "));
+    assert.equal(commands.length, 3, stderr);
+    return commands;
+  };
+  const commands = await told("--replace-local", false);
   const kept = await git(at.two, ["rev-parse", NOTES]);
-  await cst(at.two, "provenance", "declare", own, "--generated-by", "example-two");
-  const withheld = await tryCst(at.two, "metadata", "dispose", id, "--replace-local");
-  assert.equal(withheld.status, 1);
-  assert.doesNotMatch(withheld.stderr, /git notes/, withheld.stderr);
+  await git(at.two, ["notes", "--ref=causet", "remove", own]);
+  assert.deepEqual(await told("--keep-local", false), commands);
+  await git(at.two, commands[1].split(" ").slice(1));
   await git(at.two, ["update-ref", NOTES, kept]);
-  const told = await tryCst(at.two, "metadata", "dispose", id, "--replace-local");
-  assert.equal(told.status, 1);
-  const commands = told.stderr.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("git "));
-  assert.equal(commands.length, 3, told.stderr);
+  await cst(at.two, "provenance", "declare", own, "--generated-by", "example-two");
+  assert.deepEqual(await told("--keep-local", true), commands);
   for (const command of commands) await git(at.two, command.split(" ").slice(1));
   assert.deepEqual((await report(at.two, "fetch", "-q", "origin")).leftOut, []);
   await cst(at.two, "push", "-q", "origin", "main:two");

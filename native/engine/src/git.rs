@@ -228,10 +228,12 @@ pub fn resolve_object_ids(expressions: &[String], cwd: &str) -> GitResult<Vec<St
 }
 
 pub fn revision_resolves(name: &str, cwd: &str) -> GitResult<bool> {
+  // Whether it is here: in a partial clone, Git would fetch a commit that is
+  // not, without the texts of what it holds (#578).
   Ok(
     read_git(
       &["rev-parse", "--verify", "--quiet", name],
-      RunOptions::new(cwd).allow_failure(),
+      RunOptions::new(cwd).allow_failure().env("GIT_NO_LAZY_FETCH", "1"),
     )?
     .ok,
   )

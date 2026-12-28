@@ -447,7 +447,11 @@ fn fetch_records(place: &Place, dry_run: bool, cwd: &str) -> GitResult<Fetched> 
     }
   }
   if !refspecs.is_empty() {
-    let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", &place.address];
+    // A partial clone would leave the notes' texts behind, and the repository
+    // the records are exported from cannot ask the remote for them.
+    let mut args = vec![
+      "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-filter", &place.address,
+    ];
     args.extend(refspecs.iter().map(String::as_str));
     quiet(&args, cwd).map_err(|error| {
       if place.is_push_url() {

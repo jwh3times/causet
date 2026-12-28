@@ -49,6 +49,10 @@ test("a push compares with every repository it writes to, not the one the remote
     t.test("and leaves both of two with the records of each", async () => {
       const at = await forked((a) => container([provenance(a, "fork")]), both);
       await setNote(at.hub, at.b, container([provenance(at.b, "hub")]));
+      const before = [await refs(at.hub), await refs(at.fork)];
+      const tried = await report(at.two, "push", "-q", "--dry-run", "origin", "main");
+      assert.equal(tried.fetched.length, 2, "a dry run looks once at what the push would take in first");
+      assert.deepEqual([await refs(at.hub), await refs(at.fork)], before);
       const pushed = await report(at.two, "push", "-q", "origin", "main");
       assert.equal(pushed.fetched.length, 2);
       for (const place of [at.hub, at.fork]) {
