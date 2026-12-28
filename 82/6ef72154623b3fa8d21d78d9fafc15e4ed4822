@@ -1,0 +1,27 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my7w0zqr72844d814f43",
+      "mode": "compact",
+      "sourceRef": "docs/dependabot-reviews",
+      "sourceHead": "67f65349f816df523e1cda4be244d9ca5470aa1e",
+      "sourceSubject": "docs: update docs and changelog fragment",
+      "targetBefore": "4cb5fc9671ba36677e20a0ac2543556abf1ba868",
+      "landingCommit": "826ef72154623b3fa8d21d78d9fafc15e4ed4822",
+      "base": "4cb5fc9671ba36677e20a0ac2543556abf1ba868",
+      "absorbedCommits": [
+        "10b6d46425bf9d895aa8bdc1c367561d8e3d2065",
+        "67f65349f816df523e1cda4be244d9ca5470aa1e"
+      ],
+      "absorbedChanges": [
+        "ch_0my7vmu2d75174e1e15f9",
+        "ch_0my7vp9cgdb9a36d08585"
+      ],
+      "resultTree": "ad13ef979ed07b14780979d96de149d07b9b4b92",
+      "createdAt": "2026-12-28T23:07:46.857Z"
+    }
+  ]
+}
