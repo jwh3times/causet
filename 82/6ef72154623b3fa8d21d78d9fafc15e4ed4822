@@ -22,6 +22,25 @@
       ],
       "resultTree": "ad13ef979ed07b14780979d96de149d07b9b4b92",
       "createdAt": "2026-12-28T23:07:46.857Z"
+    },
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0my7w106x794166aaf694",
+      "commit": "826ef72154623b3fa8d21d78d9fafc15e4ed4822",
+      "changeId": null,
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "gpt-6"
+        }
+      ],
+      "origin": "carried",
+      "carriedFrom": [
+        "10b6d46425bf9d895aa8bdc1c367561d8e3d2065",
+        "67f65349f816df523e1cda4be244d9ca5470aa1e"
+      ],
+      "createdAt": "2026-12-28T23:07:47.385Z"
     }
   ]
 }
