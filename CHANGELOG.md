@@ -9,6 +9,14 @@ included, gets a section from its title (ADR-0049). `[Unreleased]` stays empty.
 
 No unreleased changes.
 
+## [0.36.34] - 2026-12-28
+
+### Added
+
+- The documentation index now links to the Dependabot review and merge guides.
+  The review guide explains how to reproduce CI's locked Rust build and where
+  to check crate usage, license notices and workflow pins.
+
 ## [0.36.33] - 2026-12-28
 
 ### Changed
