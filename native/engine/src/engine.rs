@@ -12,6 +12,8 @@ use crate::errors::{GitError, GitResult};
 use crate::metrics::{self, Fallback};
 use crate::types::*;
 use crate::{git, native};
+
+pub use crate::git::{NoteTreeEntry, parse_note_tree};
 use causet_model::json::{Value, object, string};
 use causet_model::note::NoteText;
 use std::cell::Cell;

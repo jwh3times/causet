@@ -480,4 +480,11 @@ test("a resolution ref the destination points elsewhere is refused, not merged",
     "the records that name the refused ref are parked with it",
   );
   assert.ok(parked.parked.length >= 1);
+
+  // A decision holds for these too: the next arrival is not parked again.
+  const resolution = parked.records.find((entry) => entry.schema === "causet.resolution/v1");
+  vlab(repo, "metadata", "dispose", resolution.id, "--keep-local");
+  const again = vlabJson(repo, "metadata", "import", envelope, "--apply", "--park-conflicts");
+  assert.equal(again.records.find((entry) => entry.id === resolution.id).action, "disposed");
+  assert.equal(again.summary.parkRecords, 0);
 });

@@ -204,7 +204,7 @@ pub fn with_notes_lock<T>(cwd: &str, action: impl FnOnce() -> GitResult<T>) -> G
 // ---------------------------------------------------------------------------
 
 /// What a note's text is to a rewrite of the note.
-enum NoteKind {
+pub(crate) enum NoteKind {
   Empty,
   Oversize,
   Legacy,
@@ -221,7 +221,7 @@ fn empty_note() -> Object {
 
 /// `classifyNoteText(text)`: the container a rewrite of a note starts from,
 /// and what the note's text is.
-fn classify_note_text(text: &NoteText) -> (Object, NoteKind) {
+pub(crate) fn classify_note_text(text: &NoteText) -> (Object, NoteKind) {
   let NoteText::Text(text) = text else {
     return (empty_note(), NoteKind::Oversize);
   };

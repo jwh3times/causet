@@ -12,17 +12,21 @@
 //! clone's objects; and imported in ADR-0030 park mode, so every check an
 //! envelope import makes applies unchanged. The remote's own notes and
 //! retention commits then become parents of this clone's, so the next push
-//! is a fast-forward.
+//! is a fast-forward. The notes only do so when this clone's hold everything
+//! of theirs (`remote_notes`): a note or record the import left out is
+//! reported, and looked at again by the next fetch (#578).
 //!
 //! Pushing never forces a carried ref. The records go first, in one atomic
 //! push, and only then does `git push` run with the caller's arguments, so a
 //! branch never reaches a remote before the records about it. A remote whose
 //! carried refs moved since the last fetch is fetched and merged, then the
-//! push is retried a bounded number of times.
+//! push is retried a bounded number of times. Nothing is sent that would
+//! remove a note or record of the remote's that this clone lacks.
 
 use crate::export::{export_metadata, temporary_directory};
 use crate::import::import_metadata;
 use crate::notes_write::{commit_with_parents, with_notes_lock};
+use crate::remote_notes::{self, LeftOut, explain, left_out};
 use causet_engine::errors::{GitError, GitResult};
 use causet_engine::locations::{names, ref_family};
 use causet_engine::process::{RunOptions, run_git};
@@ -279,12 +283,100 @@ fn local_carried(names: &Names, cwd: &str) -> GitResult<Carried> {
   Ok(carried_in(&entries, &names.notes, &names.retention, &names.resolutions))
 }
 
-fn remote_carried(remote: &str, names: &Names, cwd: &str) -> GitResult<Carried> {
-  let Some(entries) = engine::remote_refs(remote, cwd)? else {
-    return Err(GitError::new(
-      "not-found",
-      format!("Could not read the refs of remote '{remote}' to carry its records."),
-    ));
+/// A repository records are read from: the remote as the caller names it, and
+/// the address Git is given to read it by. The two differ only for a push to a
+/// remote whose push URL is not its fetch URL. That address can hold
+/// credentials, so messages and reports have only the name.
+struct Place {
+  name: String,
+  address: String,
+  /// Which push URL of the remote it is, where there are several.
+  number: Option<usize>,
+}
+
+impl Place {
+  fn named(remote: &str) -> Place {
+    Place { name: remote.to_string(), address: remote.to_string(), number: None }
+  }
+
+  fn is_push_url(&self) -> bool {
+    self.name != self.address
+  }
+
+  /// The place in a message.
+  fn shown(&self) -> String {
+    match self.number {
+      _ if !self.is_push_url() => format!("'{}'", self.name),
+      Some(number) => format!("push URL {number} of '{}'", self.name),
+      None => format!("the push URL of '{}'", self.name),
+    }
+  }
+
+  /// The command that fetches records from it.
+  fn fetch_command(&self) -> String {
+    if self.is_push_url() { "cst fetch <push URL>".to_string() } else { format!("cst fetch {}", self.name) }
+  }
+}
+
+/// Where a push to `remote` goes: the remote itself, or each push URL that is
+/// not what a fetch of it reads (`remote.<name>.pushurl`, a second `url`,
+/// `url.<base>.pushInsteadOf`). What a push would replace is there, and not
+/// where the remote is fetched from.
+fn push_places(remote: &str, cwd: &str) -> GitResult<Vec<Place>> {
+  // A remote given as a URL or a path is in no list, so it is listed under a
+  // name of its own for this one command.
+  let given = "causet-push-target";
+  let listed = run_git(
+    &owned(&["-c", &format!("remote.{given}.url={remote}"), "remote", "-v"]),
+    &RunOptions::new(cwd).allow_failure(),
+  )?;
+  let named = text::split_lines(&listed.stdout).iter().any(|line| line.strip_prefix(remote).is_some_and(|rest| rest.starts_with('\t')));
+  let listing = if named { remote } else { given };
+  let mut read = None;
+  let mut written: Vec<&str> = Vec::new();
+  for line in text::split_lines(&listed.stdout) {
+    let Some(url) = line.strip_prefix(listing).and_then(|rest| rest.strip_prefix('\t')) else {
+      continue;
+    };
+    if let Some(url) = url.strip_suffix(" (push)") {
+      if !written.contains(&url) {
+        written.push(url);
+      }
+    } else if let Some(end) = url.rfind(" (fetch)") {
+      read = Some(&url[..end]);
+    }
+  }
+  if written.is_empty() {
+    return Ok(vec![Place::named(remote)]);
+  }
+  let several = written.len() > 1;
+  let mut places = Vec::new();
+  for (index, url) in written.into_iter().enumerate() {
+    if Some(url) == read {
+      places.push(Place::named(remote));
+      continue;
+    }
+    let place = Place { name: remote.to_string(), address: url.to_string(), number: several.then_some(index + 1) };
+    // Git rewrites every URL it is given to read by `url.<base>.insteadOf`,
+    // this one too, though a push has already settled on it.
+    if quiet(&["ls-remote", "--get-url", "--", url], cwd)?.trim_end_matches(['\r', '\n']) != url {
+      return Err(GitError::new(
+        "not-found",
+        format!(
+          "Could not read {}: a 'url.<base>.insteadOf' setting sends a fetch of it to another repository, so what a push of the records would remove there is not known. Push without the records with --no-records, or change that setting.",
+          place.shown()
+        ),
+      ));
+    }
+    places.push(place);
+  }
+  Ok(places)
+}
+
+fn remote_carried(place: &Place, names: &Names, cwd: &str) -> GitResult<Carried> {
+  let Some(entries) = engine::remote_refs(&place.address, cwd)? else {
+    let whose = if place.is_push_url() { place.shown() } else { format!("remote '{}'", place.name) };
+    return Err(GitError::new("not-found", format!("Could not read the refs of {whose} to carry its records.")));
   };
   let entries: Vec<(String, String)> = entries.into_iter().map(|entry| (entry.name, entry.oid)).collect();
   Ok(carried_in(&entries, &names.notes, &names.retention, &names.resolutions))
@@ -307,18 +399,29 @@ fn oid_or_null(value: &Option<String>) -> Value {
   value.as_deref().map(string).unwrap_or(Value::Null)
 }
 
+/// A fetch of a remote's records: its report, and what a push after it goes
+/// by.
+struct Fetched {
+  report: Value,
+  /// What the remote's notes hold that this clone's still do not, but for
+  /// the records parked for a decision.
+  left_out: Vec<LeftOut>,
+  /// How many records were parked, or would be.
+  parked: usize,
+}
+
 /// Fetch a remote's carried refs into its staging namespace, then bring the
 /// records in through an envelope import in park mode. `dry_run` previews the
 /// import and changes nothing but the staging refs.
-pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value> {
+fn fetch_records(place: &Place, dry_run: bool, cwd: &str) -> GitResult<Fetched> {
   let context = engine::repo_context(cwd)?;
   let root = context.root.clone();
   let names = local_names(&root)?;
-  let prefix = staging_prefix(remote, &root)?;
+  let prefix = staging_prefix(&place.address, &root)?;
   // Every command that reaches the remote runs where the caller's Git
   // command ran, so a remote named by a relative path means what it means to
   // Git (which resolves it from the top of the worktree).
-  let offered = remote_carried(remote, &names, cwd)?;
+  let offered = remote_carried(place, &names, cwd)?;
   let mut refspecs = Vec::new();
   if offered.notes.is_some() {
     refspecs.push(format!("+{}:{prefix}/notes", names.notes));
@@ -344,9 +447,15 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
     }
   }
   if !refspecs.is_empty() {
-    let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote];
+    let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", &place.address];
     args.extend(refspecs.iter().map(String::as_str));
-    quiet(&args, cwd)?;
+    quiet(&args, cwd).map_err(|error| {
+      if place.is_push_url() {
+        GitError::new("not-found", format!("Could not fetch the records at {}.", place.shown()))
+      } else {
+        error
+      }
+    })?;
   }
   let staged_entries: Vec<(String, String)> = engine::list_refs(&format!("{prefix}/"), &root)?
     .into_iter()
@@ -361,7 +470,7 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
   let local = local_carried(&names, &root)?;
 
   let mut report = Object::new();
-  report.set("remote", string(remote));
+  report.set("remote", string(&place.name));
   report.set("direction", string("fetch"));
   let mut staged_value = Object::new();
   staged_value.set("notes", oid_or_null(&staged.notes));
@@ -373,9 +482,13 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
     .resolutions
     .iter()
     .all(|(name, oid)| local.resolutions.iter().any(|(local_name, local_oid)| local_name == name && local_oid == oid));
+  // The ancestry alone does not say so: a fetch by an earlier build marked
+  // the remote's notes as merged whatever it had left out.
   let notes_known = match &staged.notes {
     None => true,
-    Some(oid) => contains(oid, local.notes.as_deref(), &root)?,
+    Some(oid) => {
+      contains(oid, local.notes.as_deref(), &root)? && left_out(oid, local.notes.as_deref(), &root)?.is_empty()
+    }
   };
   let retention_known = match &staged.retention {
     None => true,
@@ -384,13 +497,14 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
   if notes_known && retention_known && resolutions_known {
     report.set("upToDate", Value::Bool(true));
     report.set("excluded", Value::Number(0.0));
+    report.set("leftOut", Value::Array(Vec::new()));
     report.set("import", Value::Null);
     report.set("merged", merged_value("unchanged", "unchanged"));
-    return Ok(Value::Object(report));
+    return Ok(Fetched { report: Value::Object(report), left_out: Vec::new(), parked: 0 });
   }
 
   let workspace = temporary_directory("causet-remote-records-")?;
-  let outcome = (|| -> GitResult<(Value, Value)> {
+  let outcome = (|| -> GitResult<Value> {
     let inspection = text::join(&workspace, "repository");
     let envelope = text::join(&workspace, "envelope");
     quiet(&["init", "-q", &format!("--object-format={}", context.object_format), &inspection], &root)?;
@@ -415,7 +529,7 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
     // The lineage the remote states is the one its branches carry, as this
     // clone last fetched them; a remote known only by URL is taken to share
     // this clone's.
-    let tracking = engine::list_refs(&format!("refs/remotes/{remote}/"), &root)?;
+    let tracking = engine::list_refs(&format!("refs/remotes/{}/", place.name), &root)?;
     if tracking.is_empty() {
       if let Ok(head) = engine::resolve_revision("HEAD^{commit}", &root) {
         commands.push(format!("create refs/heads/lineage {head}"));
@@ -429,31 +543,56 @@ pub fn fetch_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value>
     let mut options = RunOptions::new(&inspection);
     options.input = Some(format!("{}\n", commands.join("\n")).into_bytes());
     run_git(&owned(&["update-ref", "--stdin"]), &options)?;
-    let exported = export_metadata(&envelope, &inspection)?;
-    let imported = import_metadata(&envelope, dry_run, !dry_run, true, &root)?;
-    Ok((exported, imported))
+    export_metadata(&envelope, &inspection)?;
+    import_metadata(&envelope, dry_run, !dry_run, true, &root)
   })();
   let _ = std::fs::remove_dir_all(&workspace);
-  let (exported, imported) = outcome?;
-  let excluded = match get(Some(&exported), "quarantinedRecords") {
-    Some(Value::Number(count)) => *count,
-    Some(Value::Array(items)) => items.len() as f64,
-    _ => 0.0,
+  let imported = outcome?;
+  let lacking = |ours: Option<&str>| match &staged.notes {
+    Some(theirs) => left_out(theirs, ours, &root),
+    None => Ok(Vec::new()),
   };
-  let merged = if dry_run {
-    merged_value("unchanged", "unchanged")
+  let (mut left, merged) = if dry_run {
+    (lacking(local.notes.as_deref())?, merged_value("unchanged", "unchanged"))
   } else {
     with_notes_lock(&root, || {
-      let notes = adopt_parent(&names.notes, staged.notes.as_deref(), remote, &root)?;
-      let retention = adopt_parent(&names.retention, staged.retention.as_deref(), remote, &root)?;
-      Ok(merged_value(notes, retention))
+      let left = lacking(engine::ref_target(&names.notes, &root)?.as_deref())?;
+      let notes = if left.is_empty() {
+        adopt_parent(&names.notes, staged.notes.as_deref(), &place.name, &root)?
+      } else {
+        "unchanged"
+      };
+      let retention = adopt_parent(&names.retention, staged.retention.as_deref(), &place.name, &root)?;
+      Ok((left, merged_value(notes, retention)))
     })?
   };
+  // The import says of each record it accepted what became of it: a parked
+  // one waits for a decision, and a preview's additions would be here.
+  let records = match get(Some(&imported), "records") {
+    Some(Value::Array(records)) => records.as_slice(),
+    _ => &[],
+  };
+  let with_action = |wanted: &str| -> Vec<String> {
+    records
+      .iter()
+      .filter(|record| causet_model::js::text(get(Some(record), "action")) == wanted)
+      .map(|record| causet_model::js::text(get(Some(record), "digest")))
+      .collect()
+  };
+  let parked = with_action("park");
+  let added = with_action("add");
+  left.retain(|item| {
+    !item.digest.as_ref().is_some_and(|digest| parked.contains(digest) || (dry_run && added.contains(digest)))
+  });
+  if let Some(theirs) = &staged.notes {
+    explain(&mut left, theirs, &root)?;
+  }
   report.set("upToDate", Value::Bool(false));
-  report.set("excluded", Value::Number(excluded));
+  report.set("excluded", Value::Number(left.len() as f64));
+  report.set("leftOut", Value::Array(left.iter().map(LeftOut::to_value).collect()));
   report.set("import", imported);
   report.set("merged", merged);
-  Ok(Value::Object(report))
+  Ok(Fetched { report: Value::Object(report), left_out: left, parked: parked.len() })
 }
 
 fn merged_value(notes: &str, retention: &str) -> Value {
@@ -490,9 +629,61 @@ fn adopt_parent(name: &str, remote: Option<&str>, remote_name: &str, cwd: &str) 
   Ok("merge")
 }
 
+/// Why the records are not pushed: what the remote would lose, and what helps
+/// for each kind of it. `cst push` prints the message alone.
+fn removal_refused(place: &Place, notes: &str, left: &[LeftOut]) -> GitError {
+  let waiting = ["missing-attachment", "missing-referenced-object", "missing-resolution-blob"];
+  let later = ["unknown-schema", "unknown-member"];
+  let by_hand = ["absent-here", "changed-here"];
+  let has = |reasons: &[&str]| left.iter().any(|item| reasons.contains(&item.reason.as_str()));
+  let (fetch, remote) = (place.fetch_command(), &place.name);
+  let mut helps = Vec::new();
+  if has(&waiting) {
+    helps.push(format!("If a branch brings what is missing, fetch it, then run '{fetch}'."));
+  }
+  if has(&later) {
+    helps.push("Use a newer cst for what a later version wrote.".to_string());
+  }
+  if has(&by_hand) {
+    helps.push(format!(
+      "Run '{fetch}' to take in what is not here; if you removed or changed it on purpose, 'cst git push {remote} {notes}' does so there too."
+    ));
+  }
+  let mut stuck: Vec<&str> = left
+    .iter()
+    .filter(|item| ![&later[..], &by_hand].concat().contains(&item.reason.as_str()))
+    .map(|item| item.commit.as_str())
+    .collect();
+  stuck.dedup();
+  if !stuck.is_empty() {
+    // This clone cannot do it: its notes do not descend from the remote's.
+    // Git takes only a full ID for a commit it does not have.
+    let rest = if stuck.len() > remote_notes::NAMED { format!(" ('{fetch} --json' lists the rest)") } else { String::new() };
+    stuck.truncate(remote_notes::NAMED);
+    helps.push(format!(
+      "To remove a note there for everyone, make a new clone of it with plain 'git clone' and run in that 'git fetch origin {notes}:{notes}', 'git notes --ref={notes} remove {}'{rest} and 'git push origin {notes}'. To repair a note on a commit the new clone has, 'edit' it instead. Do the same in the clone that wrote it, or that clone's next push brings it back.",
+      stuck.join(" ")
+    ));
+  }
+  helps.push("Or push without the records with --no-records.".to_string());
+  GitError::new(
+    "conflict-blocked",
+    format!(
+      "The push was refused: pushing the records would remove {} note(s) or record(s) from {} that this clone's notes do not hold: {}. {}",
+      left.len(),
+      place.shown(),
+      remote_notes::describe(&left.iter().map(LeftOut::to_value).collect::<Vec<_>>()),
+      helps.join(" ")
+    ),
+  )
+}
+
 /// Push the carried refs to a remote in one atomic push, never forced.
-/// Refuses while a conflict parked in this clone has no disposition.
-pub fn push_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value> {
+/// Refuses while a conflict parked in this clone has no disposition, and when
+/// it would remove a note or record of the remote's that is not here. Git
+/// pushes to every push URL of the remote, so each is compared before
+/// anything is sent to one.
+fn push_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value> {
   let root = engine::repo_context(cwd)?.root;
   let names = local_names(&root)?;
   let quarantine = format!("{}/", ref_family("quarantine", &root)?);
@@ -510,45 +701,85 @@ pub fn push_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value> 
     ))
   };
   refuse_parked()?;
-  let mut fetched = Vec::new();
+  let places = push_places(remote, cwd)?;
+  let behind = |remote_oid: &Option<String>, local_oid: &Option<String>| -> GitResult<bool> {
+    Ok(match remote_oid {
+      Some(oid) => local_oid.is_some() && !contains(oid, local_oid.as_deref(), &root)?,
+      None => false,
+    })
+  };
+  let mut fetched: Vec<Value> = Vec::new();
   let mut last_failure = String::new();
   for attempt in 1..=PUSH_ATTEMPTS {
-    let offered = remote_carried(remote, &names, cwd)?;
+    let fetched_before = fetched.len();
     let mut local = local_carried(&names, &root)?;
-    let behind = |remote_oid: &Option<String>, local_oid: &Option<String>| -> GitResult<bool> {
-      Ok(match remote_oid {
-        Some(oid) => local_oid.is_some() && !contains(oid, local_oid.as_deref(), &root)?,
-        None => false,
-      })
-    };
-    if behind(&offered.notes, &local.notes)? || behind(&offered.retention, &local.retention)? {
-      fetched.push(fetch_records(remote, dry_run, cwd)?);
-      refuse_parked()?;
-      local = local_carried(&names, &root)?;
+    let mut offered = Vec::new();
+    for place in &places {
+      let theirs = remote_carried(place, &names, cwd)?;
+      let mut left = Vec::new();
+      if behind(&theirs.notes, &local.notes)? || behind(&theirs.retention, &local.retention)? {
+        let latest = fetch_records(place, dry_run, cwd)?;
+        fetched.push(latest.report);
+        refuse_parked()?;
+        if latest.parked > 0 {
+          return Err(GitError::new(
+            "conflict-blocked",
+            format!(
+              "{} record(s) at {} disagree with this clone's copies, so a push would park them and stop. Run '{}', dispose of each with 'cst metadata dispose <record-id> --keep-local|--replace-local', or push without the records with --no-records.",
+              latest.parked,
+              place.shown(),
+              place.fetch_command()
+            ),
+          ));
+        }
+        left = latest.left_out;
+        local = local_carried(&names, &root)?;
+      } else if let (Some(notes), Some(ours)) = (&theirs.notes, &local.notes) {
+        left = left_out(notes, Some(ours), &root)?;
+        explain(&mut left, notes, &root)?;
+      }
+      // A clone with no notes pushes none, so it removes nothing.
+      if local.notes.is_some() && !left.is_empty() {
+        return Err(removal_refused(place, &names.notes, &left));
+      }
+      offered.push(theirs);
+    }
+    // The records of one push URL changed the notes that were compared with
+    // the one before it, so all are compared again.
+    if places.len() > 1 && !dry_run && fetched.len() > fetched_before {
+      continue;
     }
     let mut refspecs = Vec::new();
     let mut pushed = Vec::new();
-    for (name, local_oid, remote_oid) in [
-      (&names.notes, &local.notes, &offered.notes),
-      (&names.retention, &local.retention, &offered.retention),
-    ] {
-      if let Some(oid) = local_oid {
-        if remote_oid.as_ref() != Some(oid) && !(dry_run && behind(remote_oid, local_oid)?) {
-          refspecs.push(format!("{oid}:{name}"));
-          pushed.push(string(name));
-        }
+    let notes_offered: Vec<_> = offered.iter().map(|theirs| &theirs.notes).collect();
+    let retention_offered: Vec<_> = offered.iter().map(|theirs| &theirs.retention).collect();
+    for (name, local_oid, remote_oids) in
+      [(&names.notes, &local.notes, notes_offered), (&names.retention, &local.retention, retention_offered)]
+    {
+      let Some(oid) = local_oid else {
+        continue;
+      };
+      let mut wanted = remote_oids.iter().any(|remote_oid| remote_oid.as_ref() != Some(oid));
+      for remote_oid in remote_oids {
+        wanted = wanted && !(dry_run && behind(remote_oid, local_oid)?);
+      }
+      if wanted {
+        refspecs.push(format!("{oid}:{name}"));
+        pushed.push(string(name));
       }
     }
     let mut skipped = Vec::new();
     for (name, oid) in &local.resolutions {
       let full = format!("{}{name}", names.resolutions);
-      match offered.resolutions.iter().find(|(offered, _)| offered == name) {
-        None => {
-          refspecs.push(format!("{oid}:{full}"));
-          pushed.push(string(&full));
-        }
-        Some((_, remote_oid)) if remote_oid != oid => skipped.push(string(&full)),
-        Some(_) => {}
+      let held: Vec<Option<&String>> = offered
+        .iter()
+        .map(|theirs| theirs.resolutions.iter().find(|(offered, _)| offered == name).map(|(_, remote_oid)| remote_oid))
+        .collect();
+      if held.iter().flatten().any(|remote_oid| *remote_oid != oid) {
+        skipped.push(string(&full));
+      } else if held.iter().any(Option::is_none) {
+        refspecs.push(format!("{oid}:{full}"));
+        pushed.push(string(&full));
       }
     }
     let mut report = Object::new();
@@ -580,7 +811,10 @@ pub fn push_records(remote: &str, dry_run: bool, cwd: &str) -> GitResult<Value> 
   Err(
     GitError::new(
       "stale-input",
-      format!("The records could not be pushed to '{remote}' after {PUSH_ATTEMPTS} attempts; its causal refs kept moving or the push was refused."),
+      format!(
+        "The records could not be pushed to '{remote}' after {PUSH_ATTEMPTS} attempts; its causal refs kept moving or the push was refused.{}",
+        if places.len() > 1 { " Some of its push URLs may have them already; running the push again is safe." } else { "" }
+      ),
     )
     .details(last_failure),
   )
@@ -680,11 +914,16 @@ fn describe(report: &Value) -> String {
     _ if up_to_date => format!("cst: records from '{remote}' up to date"),
     _ => {
       let summary = get(get(Some(report), "import"), "summary");
+      let left = match get(Some(report), "leftOut") {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+      };
       format!(
-        "cst: records from '{remote}': {} added, {} parked, {} excluded as invalid",
+        "cst: records from '{remote}': {} added, {} parked, {} left out{}",
         count(get(summary, "addRecords")),
         count(get(summary, "parkRecords")),
-        count(get(Some(report), "excluded")),
+        left.len(),
+        if left.is_empty() { String::new() } else { format!(": {}", remote_notes::describe(left)) },
       )
     }
   }
@@ -786,8 +1025,8 @@ pub fn run(command: &str, args: &[String], json: bool, records: bool, cwd: &str)
     Err(error) => return finish(status, reports, Some(&error)),
   };
   for remote in remotes {
-    match fetch_records(&remote, false, &directory) {
-      Ok(report) => reports.push(report),
+    match fetch_records(&Place::named(&remote), false, &directory) {
+      Ok(fetched) => reports.push(fetched.report),
       Err(error) => return finish(status, reports, Some(&error)),
     }
   }

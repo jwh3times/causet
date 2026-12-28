@@ -167,7 +167,8 @@ test("a conflicting record parks on fetch and blocks the push until it is dispos
   const file = path.join(parent, "note.json");
   fs.writeFileSync(file, JSON.stringify(note));
   ok(git(a, "notes", "--ref=refs/notes/causet", "add", "-f", "-F", file, commit), "rewrite note");
-  ok(cst(a, "push", "-q", "origin", "main"), "a pushes the rewritten record");
+  // Not `cst push`, which removes nothing of the hub's, its copy of the record included (#578).
+  ok(cst(a, "git", "push", "-q", "origin", "refs/notes/causet"), "a pushes the rewritten record");
 
   const fetched = json(cst(b, "fetch", "-q", "--json"), "b fetches");
   assert.equal(fetched.records[0].import.summary.parkRecords, 1);
