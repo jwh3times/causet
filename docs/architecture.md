@@ -140,7 +140,7 @@ substrate stays, and ADR-0001 is refined rather than superseded.
 | `native/engine/src/bin/engine-probe.rs` | Answers Git engine requests, one JSON line in and one out, so the suites can hold the engine's values and process counts, operation for operation, to the frozen answers of `src/engine.js` (#243). | causet-engine, causet-model |
 | `native/engine/src/bin/fuzz-engine.rs` | Dependency-free, reproducible mutation fuzz target for the Git engine's parsers of Git output. | causet-engine |
 | `native/engine/src/differential.rs` | The engine differential behind `cst doctor --differential`, as `runDifferential` in `src/engine.js` computes it: every cataloged operation run through each engine over probes derived from the repository itself, compared by the digest of its canonical value. | `engine`, `errors`, `locations`, `metrics`, `types`, causet-model |
-| `native/engine/src/engine.rs` | The read-side engine seam (ADR-0019), as `src/engine.js` defines it. | `environment`, `errors`, `metrics`, `text`, `types`, causet-model |
+| `native/engine/src/engine.rs` | The read-side engine seam (ADR-0019), as `src/engine.js` defines it. | `environment`, `errors`, `git`, `metrics`, `text`, `types`, causet-model |
 | `native/engine/src/environment.rs` | The user-facing environment variables, read as the JavaScript CLI's `src/environment.js` read them (ADR-0039 §5): `CAUSET_<name>` when present, even empty. | None |
 | `native/engine/src/errors.rs` | `CliError` as the Git engine raises it: a message, a published code from the error vocabulary (ADR-0021), details, and the exit code. | causet-model |
 | `native/engine/src/git.rs` | The Git engine: the Git implementation of every operation in the catalog, as `src/git.js` implements it. | `engine`, `errors`, `process`, `session`, `text`, `types`, causet-model |
@@ -231,12 +231,13 @@ substrate stays, and ADR-0001 is refined rather than superseded.
 | `native/cli/src/reconcile.rs` | `cst reconcile`: starting a reconciliation, reporting on one, continuing one and aborting one, as `reconcile`, `reconciliationStatus`, `continueReconciliation` and `abortReconciliation` of `src/operations.js` do, with the journal of `src/reconcile-state.js`, `forecastForPlan` of `src/forecasts.js`, `publishResolution` of `src/resolutions.js`, and their renderings in `src/cli.js`. | `envelope`, `forecast`, `host`, `notes_write`, `notes`, `plan`, `provenance`, `records`, `resolve`, `spec`, `store`, `target_overlay`, `workspaces`, causet-engine, causet-model |
 | `native/cli/src/record_source.rs` | Where the readers of cst's records get them (#415): one source between the commands that read records (`provenance`, `receipts` and `metadata status`/`validate` among them) and the storage that holds the records, so that a native repository hands the same containers over from its fact log (`native_facts`; ADR-0047, decisions 5-8) without any reader's parsing, validation or formatting changing. | causet-engine, causet-model |
 | `native/cli/src/records.rs` | The human renderings of causal records in `src/cli.js`: `formatReceipts` (for `cst receipts`) and `formatCausalEdges` (for `cst graph`). | causet-engine, causet-model |
+| `native/cli/src/remote_notes.rs` | What a remote's notes hold that this clone's do not (#578; ADR-0040's amendment of 2026-12-27). | `import`, `metadata`, `notes_write`, `record_source`, `records`, causet-engine, causet-model |
 | `native/cli/src/resolve.rs` | `cst resolve`: the retained resolution catalog of `src/resolutions.js` (`listResolutionRecords`), the pending operation's conflicts (`pendingResolutionStatus`), and the explicit decisions on them (`applyResolution` and `rejectResolution`), with their renderings in `src/cli.js`. | `envelope`, `metadata`, `notes`, `record_source`, `records`, `spec`, `store`, causet-engine, causet-model |
 | `native/cli/src/retain.rs` | `cst metadata retain`: the retention backfill of `src/retention.js`. | `host`, `metadata`, `notes_write`, causet-engine, causet-model |
 | `native/cli/src/scale_benchmark.rs` | `cst metadata benchmark`: `benchmarkRepositoryScale` of `src/scale-benchmark.js` and `formatScaleBenchmark` of `src/cli.js`. | `envelope`, `export`, `metadata`, `notes_write`, `notes`, `reconcile`, `record_source`, `resolve`, `workspaces`, causet-engine, causet-model |
 | `native/cli/src/spec.rs` | `cst spec show` and `cst spec status`: specification manifests as `src/specs.js` materializes them, and the semantic three-way merge planner a pending operation's conflicted Markdown runs through (`planSpecMerge`). | `envelope`, `export`, `host`, `records`, `resolve`, `store`, causet-engine, causet-model |
 | `native/cli/src/store.rs` | Local state files, read as `src/store.js` reads them. | `envelope`, causet-engine, causet-model |
-| `native/cli/src/sync.rs` | `cst fetch`, `cst pull`, `cst push` and `cst clone` (ADR-0040): Git's commands, which also carry the shared-portable records between this clone and an ordinary Git remote. | `envelope`, `export`, `import`, `native`, `notes_write`, `store`, causet-engine, causet-model |
+| `native/cli/src/sync.rs` | `cst fetch`, `cst pull`, `cst push` and `cst clone` (ADR-0040): Git's commands, which also carry the shared-portable records between this clone and an ordinary Git remote. | `envelope`, `export`, `import`, `native`, `notes_write`, `remote_notes`, `store`, causet-engine, causet-model |
 | `native/cli/src/target_overlay.rs` | Target overlays (ADR-0028), the uncommitted work a target workspace has captured in a checkpoint: `src/target-overlay.js`, from resolving and predicting an overlay for a forecast to carrying it through an application and putting it back. | `envelope`, `export`, `workspaces`, causet-engine, causet-model |
 | `native/cli/src/workspaces.rs` | `cst workspace` (every subcommand but `forecast`, which is in `forecast.rs`): `src/workspaces.js` and the registry lock of `src/workspace-lock.js`. | `envelope`, `export`, `host`, `notes_write`, `spec`, `store`, causet-engine, causet-model |
 | `bin/native/cst.exe` | The `cst` command as published (ADR-0038 §2). | `platform.js` |
@@ -394,16 +395,26 @@ would also copy the publisher's checkpoints and parked conflicts
 `refs/causet-remote/<remote>/`, exports them as an envelope from a disposable
 repository whose object store borrows this clone's, and imports that
 envelope with `--park-conflicts`, so a remote is validated exactly as a
-metadata envelope is. The remote's notes and retention commits then become
-parents of the local ones (a new commit with the local tree when the two
-differ), so the next push is a fast-forward. A push refuses while any parked
-conflict lacks a disposition, pushes the carried refs atomically and never
-forced, refetching and retrying when the remote's refs moved, and only then
-runs `git push` with the caller's arguments. Arguments that ask Git for the
-command's help, as Git's option parser reads them (`asks_for_help`), run Git
-alone and move no records, and the front end refuses help combined with
-`--json` (#499). A direct ref fetch with Git alone performs none of this
-validation.
+metadata envelope is. The remote's retention commit then becomes a parent of
+the local one (a new commit with the local tree when the two differ), so the
+next push is a fast-forward. Its notes commit does so only once the local notes
+hold everything it holds, which `native/cli/src/remote_notes.rs` compares by
+content: each record of each note with the same content, and every other member
+of its container. A record that a disposition rejected counts as held while the
+copy it kept is still here. What the import left out is reported with its commit
+and reason, and the next fetch looks at it again (#578). A push refuses while
+any parked conflict lacks a disposition, and makes the same comparison with the
+current notes at every URL Git would push to, whatever the ancestry says,
+refusing with `conflict-blocked` when it would remove something from one of
+them, and with `not-found` when an `insteadOf` setting would have Git read
+another repository there than it pushes to. Otherwise it pushes the carried refs
+atomically and never forced, refetching and retrying when the remote's refs
+moved, and only then runs `git push` with the caller's arguments. The comparison
+walks the two notes trees together and reads only the subtrees and notes that
+differ. Arguments that ask Git for the command's help, as Git's option parser
+reads them (`asks_for_help`), run Git alone and move no records, and the front
+end refuses help combined with `--json` (#499). A direct ref fetch with Git
+alone performs none of this validation.
 
 Every local JSON state file (journals, forecasts, registries) is written
 through a temporary file and same-directory rename (for example `write_journal`
@@ -1716,6 +1727,7 @@ lock without rewriting history.
 | Import ID conflict under `--park-conflicts` | Apply the rest atomically; write the incoming copy under `refs/causet/quarantine/<lineage>/<record id>`; report `parked-record-conflict` against the local copy so neither side proves coverage (ADR-0030). |
 | Import resolution-ref conflict under `--park-conflicts` | Leave the destination ref exactly where it pointed, park the incoming records that name it, and keep the rest of the exchange applicable. |
 | An arriving digest a disposition already rejected | Report it as `disposed` and neither apply nor park it again. |
+| Pushing the records would remove a note, a record or a container member of the remote's that this clone lacks | `cst push` refuses with `conflict-blocked` before anything is sent, and names what would go and why it is not here; `--no-records` still pushes branches (ADR-0040). |
 | A parked record this build cannot read | `cst metadata status` reports it and keeps scanning; `cst metadata dispose` refuses with the code its reason names. |
 | Import publication race/failure | Checked atomic ref transaction fails; existing destination facts remain intact. |
 | Two publishers write the notes ref at once | Serialized on the notes lock (§15.4); a lock whose holder is gone is abandoned, a running holder's is waited for and then refused with `notes-locked`. |

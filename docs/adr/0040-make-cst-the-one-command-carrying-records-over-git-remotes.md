@@ -1,6 +1,6 @@
 # ADR-0040: Make `cst` the one command, carrying records over ordinary Git remotes
 
-- **Status:** Accepted; implementation notes 2026-10-15 (#255); bounded to Git-backed repositories by [ADR-0046](0046-give-a-native-repository-gits-everyday-verbs-and-cst-s-own-commands.md)
+- **Status:** Accepted; implementation notes 2026-10-15 (#255); bounded to Git-backed repositories by [ADR-0046](0046-give-a-native-repository-gits-everyday-verbs-and-cst-s-own-commands.md); amended 2026-12-27 (#578)
 - **Decided:** 2026-10-15
 - **Date:** 2026-10-15
 - **Owners:** Repository maintainers
@@ -250,3 +250,40 @@ text the owner accepted.
 This decision's passthrough to Git applies to Git-backed repositories only.
 [ADR-0046](0046-give-a-native-repository-gits-everyday-verbs-and-cst-s-own-commands.md) gives a native repository Git's everyday verbs and cst's own commands, and
 refuses `cst git …` and every unimplemented word there.
+
+## Amendment 2026-12-27 (#578): a push removes nothing this clone lacks
+
+A fetch takes in only the records it accepts, and step 3 of `cst fetch` then
+made the remote's notes commit a parent whatever had been left out. The next
+push was a fast-forward to a tree without it, so it removed from the remote
+every note and record this clone could not read, with no message. The owner
+decided, 2026-12-27:
+
+1. **Fetch, step 3.** The remote's notes commit becomes a parent only when
+   this clone's notes hold everything it holds: for each commit, every record
+   of the remote's note with the same content, and every other member of its
+   container. A record a disposition rejected counts as held while the copy it
+   kept is still here. A note this build cannot read, or that is not UTF-8, is
+   held only as the same bytes; text that is no container is also held as the
+   `legacy-note` record a declaration here kept it in, and a blank note holds
+   nothing. Otherwise the next fetch looks again. The
+   retention ref is merged as before.
+2. **Fetch, step 4.** The report counts each whole note and each record left
+   out, and gives its commit and the reason. A parked or quarantined record
+   still never fails the fetch.
+3. **Push, step 1.** `cst push` compares the current notes at each URL it
+   writes to, which may not be the one the remote is fetched from, with those
+   it would send, by content and not by ancestry, and refuses with
+   `conflict-blocked` before anything moves when something of the remote's
+   would go. It also refuses, with `not-found`, when Git's own settings would
+   read another repository at that URL than the push writes to. What it will
+   not remove includes a note removed or a record edited here by hand,
+   which a clone that fetched with an earlier build cannot tell from one left
+   out. Removing one on purpose is Git's own push of the notes,
+   `cst git push <remote> refs/notes/causet`.
+
+The cost is that one note nobody can read holds back every clone's `cst push`
+of records until someone repairs it; `--no-records` still pushes branches.
+Carrying unread notes along unchanged was rejected: it would bring unchecked
+data into every clone, and would still need the refusal where both sides have a
+note on one commit.

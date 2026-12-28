@@ -228,10 +228,12 @@ pub fn resolve_object_ids(expressions: &[String], cwd: &str) -> GitResult<Vec<St
 }
 
 pub fn revision_resolves(name: &str, cwd: &str) -> GitResult<bool> {
+  // Whether it is here: in a partial clone, Git would fetch a commit that is
+  // not, without the texts of what it holds (#578).
   Ok(
     read_git(
       &["rev-parse", "--verify", "--quiet", name],
-      RunOptions::new(cwd).allow_failure(),
+      RunOptions::new(cwd).allow_failure().env("GIT_NO_LAZY_FETCH", "1"),
     )?
     .ok,
   )
@@ -905,7 +907,8 @@ pub fn pseudo_ref_target(name: &str, cwd: &str) -> GitResult<Option<String>> {
   Ok(valid.then(|| oid.to_string()))
 }
 
-enum NoteTreeEntry {
+/// One entry of a notes tree: a note, or a fan-out directory of more.
+pub enum NoteTreeEntry {
   Note { target: String, note: String },
   Fanout { tree: String, prefix: String },
 }
@@ -914,7 +917,7 @@ enum NoteTreeEntry {
 /// hash width and two-hex-digit fanout directories before it (notes.c,
 /// load_subtree). `None` when the tree is malformed, which delegates the
 /// whole listing to Git.
-fn parse_note_tree(content: &[u8], width: usize, prefix: &str) -> Option<Vec<NoteTreeEntry>> {
+pub fn parse_note_tree(content: &[u8], width: usize, prefix: &str) -> Option<Vec<NoteTreeEntry>> {
   let mut entries = Vec::new();
   let mut offset = 0;
   while offset < content.len() {

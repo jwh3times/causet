@@ -1381,7 +1381,7 @@ coverage too and leaves the export, which is the half of "contributes nothing on
 both sides" that is easy to implement in only one direction. A disposition
 returns the record to service with no code change in between, and re-importing
 the same envelope afterwards reports `disposed` rather than parking a second
-time. The last test is the amendment the owner made: two reconciliation receipts
+time. One test is the amendment the owner made: two reconciliation receipts
 on one commit, from an ordinary no-op re-run, must produce no conflict
 diagnostic at all.
 
@@ -1720,10 +1720,11 @@ is the record of what they are and why:
   only, so `refs/notes/causet` and `refs/causet/retention` rely on being
   pushed fast-forward, never forced, and no later than the commits they
   describe. `cst push` does exactly that (ADR-0040): it pushes them in one
-  atomic push, merging the remote's first when it has moved, and only then
-  pushes the branch or `main` (#269). This repository pushes every work
-  branch and every landing with `cst push` and reconciles with `cst fetch`;
-  the landing procedure on the wiki has the commands.
+  atomic push, merging the remote's first when it has moved and refusing to
+  remove a record this clone lacks (#578), and only then pushes the branch or
+  `main` (#269). This repository pushes every work branch and every landing
+  with `cst push` and reconciles with `cst fetch`; the landing procedure on
+  the wiki has the commands.
 
 To read them: `gh api repos/jwh3times/causet/rulesets`, and
 `gh api repos/jwh3times/causet/rules/branches/main` for what applies to

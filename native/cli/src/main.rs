@@ -42,6 +42,7 @@ mod rebase;
 mod rebase_forecast;
 mod rebase_program;
 mod reconcile;
+mod remote_notes;
 mod record_source;
 mod records;
 mod resolve;

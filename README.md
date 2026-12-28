@@ -688,7 +688,7 @@ is archived.
 
 Create, move, archive, restore, repair, and prune with `--apply` serialize their
 registry reads, Git operations, and registry writes on
-`<common-git-dir>/vcs-lab/workspaces.lock`. Contenders wait up to five seconds
+`<common-git-dir>/causet/workspaces.lock`. Contenders wait up to five seconds
 and then refuse with `workspace-registry-locked`; listing and prune previews
 remain available. A crashed holder leaves its lock in place. To recover,
 stop workspace writers on every host sharing the repository, inspect the
@@ -1152,20 +1152,34 @@ cst push -u origin feature                     # the records first, then git pus
 - **Fetching** stages the remote's records under
   `refs/causet-remote/<remote>/`, then brings them in exactly as
   `cst metadata import --apply --park-conflicts` brings in an envelope: every
-  record is validated, an unreadable one is excluded, and a record whose id
-  names different content here is parked rather than overwriting anything
+  record is validated, one this clone cannot take in is left out, and a record
+  whose id names different content here is parked rather than overwriting
+  anything
   ([ADR-0030](docs/adr/0030-define-conflict-policy-for-competing-causal-facts.md)).
-  The remote's notes and retention commits become parents of this clone's,
-  so the next push is a fast-forward.
+  The command still succeeds. It says how many notes and records it left out,
+  and names the first few and why: for example, the note cannot be read, a
+  later version wrote it, or its commit is not in this clone yet. The
+  `--json` report lists them all as `leftOut`. The next fetch looks at them
+  again. Once this clone has everything the remote's notes hold, the remote's
+  notes commit becomes a parent of this clone's, so the next push is a
+  fast-forward. The retention commit always does.
 - **Pushing** sends the records first, in one atomic push that is never
   forced, and only then runs `git push` with your arguments, so a branch never
   reaches the remote before the records about it. If the remote's records
   moved since your last fetch, `cst push` fetches and merges them and tries
   again. While a parked conflict has no disposition, `cst push` refuses
   before anything moves: pushing would replace the remote's copy without a
-  decision. Run `cst metadata dispose`, or push without the records. Your
-  `pre-push` hook runs once, on Git's push of your refs; the records push
-  skips client hooks.
+  decision. Run `cst metadata dispose`, or push without the records.
+  `cst push` also refuses when it would remove a note or a record from the
+  remote (or from its push URL, where that is another repository) that this
+  clone's notes do not hold, whether a fetch left it out or you removed or
+  changed it here. The message names what would go and what helps. It refuses
+  too when a `url.<base>.insteadOf` setting would have Git read another
+  repository than the push writes to. To remove a note from the remote on
+  purpose, remove it here and push the notes with Git's own command,
+  `cst git push origin refs/notes/causet`, before the next fetch, which would
+  bring it back. Your `pre-push` hook runs once, on Git's push of your refs;
+  the records push skips client hooks.
 - **`--no-records`** runs Git's command alone. `--json` prints a report of the
   records moved (`cst fetch`, `cst push` and `cst clone`; `cst pull` prints
   Git's merge output on standard output and has no JSON form).
@@ -1263,10 +1277,17 @@ cst metadata dispose <record-id> --replace-local
 `--keep-local` removes the parked copy and returns the local record to service.
 `--replace-local` rewrites the local record to the parked content under the notes
 lock and returns that instead. Either way the decision is recorded in
-`<common-git-dir>/vcs-lab/dispositions.json` with the digest kept and the digests
+`<common-git-dir>/causet/dispositions.json` with the digest kept and the digests
 rejected, so the same disagreement arriving again is reported as already disposed
 rather than parked a second time. That registry is deliberately local: two clones
 may decide differently, and the disagreement between them is real.
+
+Two clones that resolve one conflict the same way also dispute something: each
+has its own resolution commit under the same ref name. The later one's push
+stops with the other's resolution parked, and `cst metadata dispose` prints the
+commands that take it in place of the local one. Both are the same result. The
+commands remove the note on the local one, and the message says so first when
+that note holds anything else.
 
 Git's own `git notes merge` is not a supported way to combine causal notes on
 either side of this: the manual strategy stops in a conflicted worktree, and

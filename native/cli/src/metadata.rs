@@ -17,7 +17,7 @@ use causet_engine::session::with_object_session;
 use causet_engine::types::{ObjectRecord, RefEntry, RepoContext};
 use causet_engine::{engine, text};
 use causet_history::fact::{Cause, Reason};
-use causet_model::canonical::record_digest;
+use causet_model::canonical::{legacy_canonical_json, record_digest};
 use causet_model::js::{
   default_sort, get, locale_compare, nullish, strict_equals, text as js_text, truthy,
 };
@@ -27,7 +27,7 @@ use causet_model::schemas::{
   assert_readable_schema, canonical_schema, referenced_objects, resolution_signature,
   schema_classification, validate_note_record, within_bound,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const METADATA_STATUS_SCHEMA: &str = "causet.metadata-status/v1";
 pub const METADATA_VALIDATION_SCHEMA: &str = "causet.metadata-validation/v1";
@@ -1631,6 +1631,65 @@ pub(crate) fn inspection_records(root: &str) -> GitResult<Vec<(String, Value, St
     repository_lineage(&context.root)?;
     Ok(portable.records)
   })
+}
+
+/// What the inventory finds wrong with the containers of a source, read over
+/// a repository's own objects: the first code of each thing, by what it is
+/// of. A remote can have a fault in every one of its records.
+pub(crate) struct Findings {
+  /// Faults of a whole note, by what the note is on.
+  notes: HashMap<String, String>,
+  /// Faults of one record, by what its note is on and its identifier.
+  records: HashMap<(String, String), String>,
+  /// Identifiers that name two records.
+  conflicts: HashSet<String>,
+  /// What the notes on it wait for.
+  absent: HashSet<String>,
+}
+
+impl Findings {
+  /// The code of what keeps the whole note on `target` from being read.
+  pub fn of_note(&self, target: &str) -> Option<&str> {
+    self.notes.get(&legacy_canonical_json(&string(target))).map(String::as_str)
+  }
+
+  /// The code of what keeps the record `id` of the note on `target` from
+  /// being accepted. A fault of the record itself comes before its commit's
+  /// absence, which a later fetch can mend.
+  pub fn of_record(&self, target: &str, id: &Value) -> Option<&str> {
+    let commit = legacy_canonical_json(&string(target));
+    let subject = if nullish(Some(id)) { commit.clone() } else { legacy_canonical_json(id) };
+    let conflict = self.conflicts.contains(&subject).then_some("record-id-conflict");
+    let absent = self.absent.contains(&commit).then_some("missing-attachment");
+    self.records.get(&(commit, subject)).map(String::as_str).or(conflict).or(absent)
+  }
+}
+
+pub(crate) fn findings(context: &RepoContext, source: &dyn RecordSource) -> GitResult<Findings> {
+  let mut diagnostics = Diagnostics::default();
+  let inv = GitInventory { context };
+  validate_portable_notes(&inv, source, &mut diagnostics, &BTreeSet::new(), ALL_CHECKS)?;
+  let mut found =
+    Findings { notes: HashMap::new(), records: HashMap::new(), conflicts: HashSet::new(), absent: HashSet::new() };
+  for item in diagnostics.0 {
+    let subject = legacy_canonical_json(&item.subject);
+    let on = item.extra.iter().find(|(name, _)| *name == "attachment").map(|(_, value)| legacy_canonical_json(value));
+    if item.code == "record-id-conflict" {
+      found.conflicts.insert(subject.clone());
+    }
+    match (item.code.as_str(), on) {
+      (_, Some(on)) => {
+        found.records.entry((on, subject)).or_insert(item.code);
+      }
+      ("missing-attachment", None) => {
+        found.absent.insert(subject);
+      }
+      (_, None) => {
+        found.notes.entry(subject).or_insert(item.code);
+      }
+    }
+  }
+  Ok(found)
 }
 
 pub(crate) fn portable_snapshot(cwd: &str) -> GitResult<PortableSnapshot> {

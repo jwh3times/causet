@@ -202,8 +202,17 @@ fn inspect_envelope_payload(envelope: &Envelope) -> GitResult<Incoming> {
   result
 }
 
+/// Whether `rejected`, from `rejected_digests`, names `digest` for the record
+/// `id`.
+pub(crate) fn is_rejected(rejected: &[(Value, Vec<Value>)], id: Option<&Value>, digest: &str) -> bool {
+  rejected
+    .iter()
+    .find(|(known, _)| same_value_zero(Some(known), id))
+    .is_some_and(|(_, digests)| digests.iter().any(|item| strict_equals(Some(item), Some(&string(digest)))))
+}
+
 /// `rejectedDigests(cwd)`: the digests a person has rejected, by record id.
-fn rejected_digests(cwd: &str) -> GitResult<Vec<(Value, Vec<Value>)>> {
+pub(crate) fn rejected_digests(cwd: &str) -> GitResult<Vec<(Value, Vec<Value>)>> {
   let context = engine::repo_context(cwd)?;
   let registry = read_dispositions(&context)?;
   let mut by_record: Vec<(Value, Vec<Value>)> = Vec::new();
@@ -333,17 +342,14 @@ fn import_preview(envelope: &Envelope, incoming: &Incoming, cwd: &str, park_conf
       Some(Value::String(units)) => refused.contains(&local_ref(&lossy(units), cwd)?),
       _ => false,
     };
+    let rejected = is_rejected(&disposed, id, digest);
     let action = if refused_ref {
-      "park"
+      if rejected { "disposed" } else { "park" }
     } else if local.is_empty() {
       "add"
     } else if local.contains(digest) {
       "noop"
-    } else if disposed
-      .iter()
-      .find(|(known, _)| same_value_zero(Some(known), id))
-      .is_some_and(|(_, digests)| digests.iter().any(|item| strict_equals(Some(item), Some(&string(digest)))))
-    {
+    } else if rejected {
       "disposed"
     } else if park_conflicts {
       "park"
@@ -944,4 +950,18 @@ pub fn format_import(result: &Value, cwd: &str) -> GitResult<String> {
 /// Whether the import exits 1: `!result.summary.applicable`.
 pub fn import_failed(result: &Value) -> bool {
   !causet_model::js::truthy(get(member(result, "summary"), "applicable"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_rejection_covers_the_one_copy_it_was_made_for() {
+    let rejected = [(string("prov_1"), vec![string("one"), string("two")])];
+    assert!(is_rejected(&rejected, Some(&string("prov_1")), "two"));
+    assert!(!is_rejected(&rejected, Some(&string("prov_1")), "three"));
+    assert!(!is_rejected(&rejected, Some(&string("prov_2")), "two"));
+    assert!(!is_rejected(&rejected, None, "two"));
+  }
 }

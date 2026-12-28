@@ -4,10 +4,10 @@
 
 use crate::metadata::{full_snapshot, parsed_parked_ref, read_dispositions};
 use crate::notes_write::replace_note_record;
-use crate::record_source::Notes;
+use crate::record_source::{Notes, RecordSource};
 use crate::store::ensure_lab_runtime;
 use causet_engine::errors::{GitError, GitResult};
-use causet_engine::locations::ref_family;
+use causet_engine::locations::{local_ref, names, ref_family};
 use causet_engine::process::{RunOptions, run_git};
 use causet_engine::{engine, metrics, text};
 use causet_model::js::{get, locale_compare, nullish, text as js_text, truthy};
@@ -143,6 +143,51 @@ fn summaries(root: &str) -> GitResult<Vec<Value>> {
   })
 }
 
+/// How to take a parked resolution whose ref is this clone's own resolution of
+/// the same conflict. Two clones that resolve one conflict alike give one ref
+/// name to two commits, so the import refuses the ref and parks a record that
+/// no local one shares an identifier with (ADR-0030). A remote's resolution
+/// ref never moves, so the one here is what gives way. `None` when that is
+/// not what is parked, or the commands would not be safe to paste.
+fn take_parked_resolution(parked: &Parked, local: &[Value], root: &str) -> GitResult<Option<String>> {
+  let record = get(Some(&parked.payload), "record");
+  let member = |name: &str| match get(record, name) {
+    Some(Value::String(units)) => lossy(units),
+    _ => String::new(),
+  };
+  let (name, commit) = (local_ref(&member("ref"), root)?, member("resolutionCommit"));
+  if !name.starts_with(&format!("{}/", ref_family("resolutions", root)?)) {
+    return Ok(None);
+  }
+  let own = match engine::ref_target(&name, root)? {
+    Some(own) if own != commit => own,
+    _ => return Ok(None),
+  };
+  // Its note goes with it: a note on a commit no branch holds would stop every
+  // other clone's push. So say when the note holds anything else.
+  let resolution_alone = local.iter().filter(|summary| js_text(get(Some(summary), "attachment")) == own).count() == 1;
+  let holds_more = !resolution_alone && !Notes::at(root).containers_for(std::slice::from_ref(&own))?.is_empty();
+  Ok(taking_commands(&name, &commit, &own, names(root)?.notes_ref, &parked.name, holds_more))
+}
+
+/// The commands that move `name` from `own` to the parked `commit`, or `None`
+/// where a remote's text would not be safe to paste into a shell. A line
+/// before them says so where `own`'s note `holds_more` than the resolution.
+fn taking_commands(name: &str, commit: &str, own: &str, notes: &str, parked: &str, holds_more: bool) -> Option<String> {
+  let plain =
+    |text: &&str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/_-.".contains(&byte));
+  [name, commit, parked].iter().all(plain).then(|| {
+    let warning = if holds_more {
+      format!("The note on this clone's own resolution holds more than the resolution, which goes with it: read it first with 'git notes --ref={notes} show {own}'.\n")
+    } else {
+      String::new()
+    };
+    format!(
+      "This clone resolved the same conflict the same way, and keeps its own resolution at the ref the parked one names. A remote's resolution ref never moves, so take the parked one.\n{warning}git update-ref {name} {commit} {own}\ngit notes --ref={notes} remove --ignore-missing {own}\ngit update-ref -d {parked}\nThen run 'cst fetch' again."
+    )
+  })
+}
+
 fn is_id(summary: &Value, record_id: &str) -> bool {
   matches!(get(Some(summary), "id"), Some(Value::String(units)) if lossy(units) == record_id)
 }
@@ -178,7 +223,8 @@ pub fn dispose_conflict(record_id: &str, keep_local: bool, reason: Option<&str>,
   let context = engine::repo_context(cwd)?;
   let root = context.root.clone();
   let parked = read_parked_record(record_id, &root)?;
-  let local: Vec<(String, String)> = summaries(&root)?
+  let here = summaries(&root)?;
+  let local: Vec<(String, String)> = here
     .iter()
     .filter(|summary| is_id(summary, record_id))
     .map(|summary| (js_text(get(Some(summary), "attachment")), js_text(get(Some(summary), "digest"))))
@@ -189,10 +235,12 @@ pub fn dispose_conflict(record_id: &str, keep_local: bool, reason: Option<&str>,
         "not-found",
         format!("No local record '{record_id}' disputes the parked copy at '{}'.", parked.name),
       )
-      .details(format!(
-        "Nothing local claims this identifier any more, so there is no conflict to dispose of. Remove the parked copy with: git update-ref -d {}",
-        parked.name
-      )),
+      .details(take_parked_resolution(&parked, &here, &root)?.unwrap_or_else(|| {
+        format!(
+          "Nothing local claims this identifier any more, so there is no conflict to dispose of. Remove the parked copy with: git update-ref -d {}",
+          parked.name
+        )
+      })),
     );
   }
   if local.len() > 1 {
@@ -344,4 +392,21 @@ pub fn format_disposition(result: &Value) -> String {
     },
   ]
   .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::taking_commands;
+
+  #[test]
+  fn no_command_to_paste_carries_a_remotes_shell_syntax() {
+    let (name, parked) = ("refs/causet/resolutions/ab12", "refs/causet/quarantine/resolution_1");
+    let commands = |name, commit, parked| taking_commands(name, commit, "cd34", "refs/notes/causet", parked, false);
+    assert!(commands(name, "ef56", parked).is_some_and(|said| said.contains("\ngit update-ref refs/causet/resolutions/ab12 ef56 cd34\n")));
+    assert!(commands("refs/causet/resolutions/a;id", "ef56", parked).is_none());
+    assert!(commands("refs/causet/resolutions/$(id)", "ef56", parked).is_none());
+    assert!(commands(name, "ef56`id`", parked).is_none());
+    assert!(commands(name, "", parked).is_none());
+    assert!(commands(name, "ef56", "refs/causet/quarantine/x&id").is_none());
+  }
 }
