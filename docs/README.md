@@ -82,7 +82,8 @@ the ready-issue gate, routing, exemptions, and issue linking;
 The shared skills that install from `jwh3times/skills` read this repository's
 facts from settings files beside them: [workspace](agents/workspace.md),
 [documents](agents/docs.md), [releases](agents/releases.md),
-[opening a PR](agents/open-pr.md), [handoffs](agents/handoffs.md) and
+[opening a PR](agents/open-pr.md), [Dependabot reviews](agents/dependabot.md),
+[merging](agents/merging.md), [handoffs](agents/handoffs.md) and
 [human follow-ups](agents/human-follow-up.md), plus the issue tracker
 configuration; "Shared skills" in [AGENTS.md](../AGENTS.md) installs them.
 Edit these files directly when repository conventions change.
