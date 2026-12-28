@@ -401,20 +401,20 @@ next push is a fast-forward. Its notes commit does so only once the local notes
 hold everything it holds, which `native/cli/src/remote_notes.rs` compares by
 content: each record of each note with the same content, and every other member
 of its container. A record that a disposition rejected counts as held while the
-copy it kept is still here.
-What the import left out is reported with its commit and reason, and the
-next fetch looks at it again (#578). A push refuses while any parked conflict
-lacks a disposition, and makes the same comparison with the current notes at
-every URL Git would push to, whatever the ancestry says, refusing with
-`conflict-blocked` when it would remove something of theirs. It then pushes the carried refs atomically
-and never forced, refetching and retrying when the remote's refs moved, and
-only then runs `git push` with the caller's arguments. The comparison walks
-the two notes trees together and reads only the subtrees and notes that
-differ. Arguments that ask Git for the
-command's help, as Git's option parser reads them (`asks_for_help`), run Git
-alone and move no records, and the front end refuses help combined with
-`--json` (#499). A direct ref fetch with Git alone performs none of this
-validation.
+copy it kept is still here. What the import left out is reported with its commit
+and reason, and the next fetch looks at it again (#578). A push refuses while
+any parked conflict lacks a disposition, and makes the same comparison with the
+current notes at every URL Git would push to, whatever the ancestry says,
+refusing with `conflict-blocked` when it would remove something from one of
+them, and with `not-found` when an `insteadOf` setting would have Git read
+another repository there than it pushes to. Otherwise it pushes the carried refs
+atomically and never forced, refetching and retrying when the remote's refs
+moved, and only then runs `git push` with the caller's arguments. The comparison
+walks the two notes trees together and reads only the subtrees and notes that
+differ. Arguments that ask Git for the command's help, as Git's option parser
+reads them (`asks_for_help`), run Git alone and move no records, and the front
+end refuses help combined with `--json` (#499). A direct ref fetch with Git
+alone performs none of this validation.
 
 Every local JSON state file (journals, forecasts, registries) is written
 through a temporary file and same-directory rename (for example `write_journal`

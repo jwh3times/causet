@@ -29,8 +29,8 @@ that keep the records:
 (`init`, `commit`, `branch`, `merge`, `rebase`, `cherry-pick`) refuses a Git option it doesn't
 take, so `cst branch -d` fails and names `cst git branch`. Use `cst git` only where this file
 says to, for an operation that must not write records: catching a branch up, pushing the notes
-from the Windows checkout, removing a stale landing's note, deleting a landed branch, and a
-throwaway branch that will never be merged.
+from the Windows checkout, removing the note of a stale landing or of a commit no pushed branch
+holds, deleting a landed branch, and a throwaway branch that will never be merged.
 
 Read-only inspection writes nothing, so a shared skill's snippet that only reads (`git diff`,
 `git log`, `git merge-base`, `git ls-remote`, `git rev-parse`) may run as written. A snippet that
@@ -117,18 +117,19 @@ owner says to land:
 - **Pushing from the Windows checkout.** Its `refs/causet/retention` diverged from origin's, so
   until the owner decides, push the notes with `cst git push origin refs/notes/causet`, then
   `cst push --no-records origin main`. Git compares no content, so read the `cst fetch origin` line
-  first: when it left anything out, don't push the notes, and never force them, because that removes
-  from origin what the fetch named (#578). Git may reject the push as not a fast-forward, but it
+  first: when it left anything out or parked anything, don't push the notes, and never force them,
+  because that removes it from origin (#578). Git may reject the push as not a fast-forward, but it
   accepts it in a checkout that fetched with an earlier build. Bring in the missing commit or use a
-  newer `cst`, and fetch again; after disposing of a parked record, fetch again too. That push also sends neither the retention nor the resolution refs,
-  so a note on a commit that no pushed branch holds (amended or reset away, or a recorded
-  resolution's) is left out by every other clone and stops its `cst push`. Before pushing the notes,
-  remove a note on such a commit (`cst git notes --ref=causet remove <commit>`), and push a
-  resolution's ref with them. A work branch goes the same way, the notes first and then
-  `cst push --no-records -u origin <branch>`. A plain `cst push` there would publish that history,
-  which can't cleanly be taken back. The wiki's step 3 has the details. `cst metadata validate`
-  there reports two `workspace-path-missing` warnings for old `vlab-evidence` paths: they come from
-  that machine's local registry, not the landing.
+  newer `cst`, and fetch again; after disposing of a parked record, fetch again too. Pushing the
+  notes this way sends neither the retention nor the resolution refs, so a note on a commit that no
+  pushed branch holds (amended or reset away, or a recorded resolution's) is left out by every other
+  clone and stops its `cst push`. Before pushing the notes, remove a note on such a commit
+  (`cst git notes --ref=causet remove <commit>`), and push a resolution's ref with them. A work
+  branch goes the same way, the notes first and then `cst push --no-records -u origin <branch>`. A
+  plain `cst push` there would publish that history, which can't cleanly be taken back. The wiki's
+  step 3 has the details. `cst metadata validate` there reports two `workspace-path-missing`
+  warnings for old `vlab-evidence` paths: they come from that machine's local registry, not the
+  landing.
 
 ## After a landing
 
