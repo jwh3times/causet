@@ -419,12 +419,13 @@ of a commit.
   but no `causet.note/v1` container, which is a parked fact of reason `01`
   (§3.3), and `resource-bound-exceeded` for a note that is over a note
   container bound, or that the record would take over it. The bounds measure
-  what the Git-backed command measures: the note as it was stored (§5.2),
-  which a parked fact of reason `01` or `05` holds, and the whole note a
-  rewrite would make of its text and every current record of the commit,
-  those recorded here included. They do not measure what no fact holds: the
-  members beside `records` of a container whose records import read. This
-  refusal comes after `already-exists`. Beside a note that is not JSON, or is
+  both the stored note (§5.2) and the whole note the Git-backed command
+  would write, including its final newline. A parked fact of reason `01` or
+  `05` holds the whole stored note. For a container whose records import read,
+  the copy takes the members beside `records` from the imported notes tree,
+  combining paths as in §5.2. It replaces the array with every current record
+  of the commit, including those recorded here, and the proposed record.
+  This refusal comes after `already-exists`. Beside a note that is not JSON, or is
   only whitespace, the fact is recorded as beside no note: it retires
   nothing, and the inventory (§5.6) and the bridge (§6) join the two (#566).
 - **Output:** the document the Git-backed `cst provenance declare` prints,

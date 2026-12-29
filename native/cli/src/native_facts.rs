@@ -20,7 +20,7 @@ use crate::native::{print, report};
 use crate::native_inspection::lossy;
 use crate::native_log;
 use crate::native_operations::{self, ActorOptions};
-use crate::native_repository::{bytes_of, corrupt};
+use crate::native_repository::{bytes_of, corrupt, listing};
 use crate::native_revision::{Namer, Repository};
 use crate::notes::NOTE_SCHEMA;
 use crate::notes_write::rewritten_note;
@@ -28,11 +28,12 @@ use crate::parsed::Parsed;
 use crate::provenance::{CommitReads, PROVENANCE_SCHEMA};
 use crate::record_source::{Container, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
+use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES};
 use causet_history::action::ActionActor;
 use causet_history::catalog::Catalogs;
 use causet_history::fact::{Fact, Reason};
 use causet_history::fact_log::{self, Entry, Scope};
-use causet_history::notes::native_id_in;
+use causet_history::notes::{combined, native_id_in};
 use causet_import::store_error;
 use causet_model::canonical::canonical_json;
 use causet_model::js::get;
@@ -40,6 +41,7 @@ use causet_model::json::{self, Object as JsonObject, Value};
 use causet_model::note::NoteText;
 use causet_model::schemas::object_id_fields;
 use causet_store::id::{NativeId, Type};
+use causet_store::objects::RefTarget;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 
@@ -311,13 +313,51 @@ fn change_of(repository: &Repository, commit: &NativeId) -> GitResult<Option<Str
   Ok(commits.by_id.get(commit).and_then(|found| found.change_id.clone()))
 }
 
+/// The members beside `records` of a nonempty container survive in the
+/// imported notes tree, not in any record's fact. Follow only paths spelling
+/// this attachment, combining them in path order as import does (§5.2).
+fn imported_note(repository: &Repository, git: &str) -> GitResult<NoteText> {
+  let refs = &repository.snapshot.refs;
+  let legacy = causet_import::uses_legacy_names(refs.iter().map(|entry| entry.name.as_slice()));
+  let names = if legacy { LEGACY_NAMES } else { CURRENT_NAMES };
+  let notes = refs.iter().find(|entry| entry.name == names.notes_ref.as_bytes());
+  let Some(RefTarget::Direct(tip)) = notes.map(|entry| &entry.target) else {
+    return Ok(NoteText::default());
+  };
+  let mut pending = vec![(repository.tree_of(*tip)?, Vec::new(), git.as_bytes())];
+  let mut files = Vec::new();
+  while let Some((tree, path, rest)) = pending.pop() {
+    let read = repository.store.read_known(&tree).map_err(store_error)?;
+    let entries = listing(repository, &read.kind, &read.body)?.ok_or_else(|| corrupt("expected a notes tree"))?;
+    for entry in entries {
+      let Some(id) = entry.target else { continue };
+      match entry.mode & 0o170000 {
+        0o040000 if rest.len() > 2 && rest[..2].eq_ignore_ascii_case(&entry.name) => {
+          pending.push((id, [path.as_slice(), &entry.name, b"/"].concat(), &rest[2..]));
+        }
+        0o100000 if rest.eq_ignore_ascii_case(&entry.name) => {
+          files.push(([path.as_slice(), &entry.name].concat(), id));
+        }
+        _ => {}
+      }
+    }
+  }
+  files.sort_by(|a, b| a.0.cmp(&b.0));
+  let mut parts = Vec::new();
+  for (_, id) in files {
+    let read = repository.store.read_known(&id).map_err(store_error)?;
+    parts.push((read.kind == Type::Content).then_some(read.body));
+  }
+  Ok(combined(parts).as_deref().map(NoteText::of).unwrap_or_default())
+}
+
 /// Refuses to record `record` on `commit` where Git-backed cst would refuse to
 /// write it into the note the commit has, with the same code (facts.md §4.4,
 /// #566): a note that is JSON but no note container, or one that is over a
 /// container bound or that the record would take over it. What is measured is
-/// what the Git-backed cst measures: the note as it was stored, when no
-/// record is read from it, and the note a rewrite would make of that text and
-/// every current record of the commit, those recorded here included.
+/// what the Git-backed cst measures: the note as it was stored and the
+/// rewrite with its other members and every current record of the commit,
+/// those recorded here included.
 fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value) -> GitResult<()> {
   // A note is on a Git object, so a commit with no Git ID has none.
   let git = match repository.git_id(commit) {
@@ -336,12 +376,20 @@ fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value)
       _ => {}
     }
   }
+  let mut imported = !held.is_empty();
   for id in catalogs.facts_naming(commit).map_err(store_error)? {
-    if let Fact::Record { subject: Some(subject), record, names, .. } = read(&id)?
+    if let Fact::Record { subject: Some(subject), actor, record, names, .. } = read(&id)?
       && subject == *commit
     {
+      imported |= actor.is_none();
       held.push(git_form(repository, &record, &names)?);
     }
+  }
+  // A parked text supplies its own container (including any legacy text).
+  // Otherwise the facts already account for every record of the snapshot.
+  let parked = !notes.is_empty();
+  if !parked {
+    notes.push(if imported { imported_note(repository, &git)? } else { NoteText::default() });
   }
   // The record as Git holds it, as the others are.
   let mut added = record.clone();
@@ -349,14 +397,14 @@ fn refuse_unwritable(repository: &Repository, commit: &NativeId, record: &Value)
     members.set("commit", json::string(&git));
   }
   held.push(added);
-  if notes.is_empty() {
-    notes.push(NoteText::default());
-  }
   for text in notes {
     rewritten_note(
       &commit.hex(),
       &text,
       |mut records| {
+        if !parked {
+          return Ok(held.clone());
+        }
         records.extend(held.iter().cloned());
         Ok(records)
       },

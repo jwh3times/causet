@@ -1277,6 +1277,81 @@ test("a record that takes its commit's whole note to exactly a container bound i
   assert.deepEqual(diagnostics.filter((item) => item.code === "oversize-record").map((item) => item.subject), [translate(commits[6])]);
 });
 
+for (const format of ["sha1", "sha256"]) {
+  test(`native provenance counts members beside records in the rewritten note (${format})`, () => {
+    const container = (record, other) => ({ schema: "causet.note/v1", records: [record], other });
+    const application = ([originCommit, targetBefore, appliedCommit]) => ({
+      schema: "causet.application/v1", type: "application", id: "app_example",
+      originCommit, targetBefore, appliedCommit, originChangeId: "ch_x", appliedChangeId: "ch_x", relation: "causal",
+    });
+    for (const review of [false, true]) {
+      const by = review ? ["--reviewed-by", "reviewer"] : ["--generated-by", "model"];
+      const original = (h, id, ...flags) => cst(h.repo, ["provenance", "declare", id, ...by, ...flags], {});
+      const sample = makeSpelledNotes(format, 3, (ids) => [[ids[2], JSON.stringify(container(application(ids), ""))]]);
+      const written = original(sample, "HEAD", "--json");
+      assert.equal(written.status, 0, written.stdout);
+      const room = NOTE_BYTES - sample.run(["notes", "--ref=causet", "show", "HEAD"]).length;
+
+      // The reported note has 100 bytes to spare as stored. The application
+      // note would be one byte over after the rewrite, including its newline.
+      const padding = NOTE_BYTES - 100 - JSON.stringify(container(0, "")).length;
+      // Git inserts two newlines when it joins the fanned and flat paths.
+      const reported = JSON.stringify(container(0, "x".repeat(review ? padding - 2 : padding)));
+      let exact;
+      const history = makeSpelledNotes(format, 3, (ids) => {
+        exact = container(application(ids), "x".repeat(room));
+        const first = ids[0].toUpperCase();
+        const split = review ? 1 : reported.length;
+        return [
+          [fanned(first, 2), reported.slice(0, split)],
+          ...(review ? [[first, reported.slice(split)]] : []),
+          [ids[2], JSON.stringify({ ...exact, other: exact.other + "x" })],
+        ];
+      });
+      const native = (...args) => cstWithoutGit(history.native, args);
+      const write = (id, ...flags) => review
+        ? native("provenance", "review", id, "--actor", "reviewer", ...flags)
+        : native("provenance", "declare", id, ...by, "--actor", "C O Mitter", ...flags);
+      const state = (id) => ({
+        entries: JSON.parse(native("provenance", id, "--json").stdout).entries,
+        operation: JSON.parse(native("op", "show", "--json").stdout).id,
+        counts: [TYPES.fact, TYPES.factLogEntry, TYPES.operation].map((type) => heldBodies(history.native, type).size),
+      });
+      for (const id of ["HEAD~2", "HEAD"]) {
+        const before = state(id);
+        const expected = original(history, id, "--json");
+        assert.equal(expected.status, 1, expected.stdout);
+        const { code, message } = JSON.parse(expected.stdout);
+        assert.equal(code, "resource-bound-exceeded");
+        const answer = write(id, "--json");
+        assert.equal(answer.status, 1, answer.stdout);
+        assert.equal(JSON.parse(answer.stdout).code, code);
+        assert.equal(JSON.parse(answer.stdout).message, message);
+        const human = write(id);
+        assert.equal(human.status, 1);
+        assert.ok(human.stderr.includes(message), human.stderr);
+        assert.equal(human.stderr, original(history, id).stderr);
+        assert.deepEqual(state(id), before);
+      }
+
+      // Only the sibling changed. The imported record must be counted once,
+      // and the next write must count the native record too.
+      noteAndImport(history, "HEAD", JSON.stringify(exact));
+      const reference = original(history, "HEAD", "--json");
+      assert.equal(reference.status, 0, reference.stdout);
+      assert.equal(history.run(["notes", "--ref=causet", "show", "HEAD"]).length, NOTE_BYTES);
+      const accepted = write("HEAD", "--json");
+      assert.equal(accepted.status, 0, accepted.stdout);
+      const before = state("HEAD");
+      assert.equal(before.entries.length, 1);
+      const next = review ? native("provenance", "review", "HEAD", "--actor", "another", "--json") : write("HEAD", "--json");
+      assert.equal(next.status, 1);
+      assert.equal(JSON.parse(next.stdout).code, review ? "resource-bound-exceeded" : "already-exists");
+      assert.deepEqual(state("HEAD"), before);
+    }
+  });
+}
+
 /**
  * A Git repository in `format` with one commit, and helpers: `run` and `git`
  * must succeed and give their output, `write` writes a work-tree file, and
