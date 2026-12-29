@@ -1,0 +1,31 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my97bpglcf84608919d3",
+      "mode": "compact",
+      "sourceRef": "fix/574-native-note-bound",
+      "sourceHead": "c2cab3d66b8f76a3a2c2a19932fd6301d2503be5",
+      "sourceSubject": "docs: clarify how the Git bridge writes preserved note containers",
+      "targetBefore": "9333de099cd6b4ccb3e6e1fb4ad8ed48e5a6b331",
+      "landingCommit": "b69f62d50e73b03b8f0de7fe41b84c7926f7461e",
+      "base": "9333de099cd6b4ccb3e6e1fb4ad8ed48e5a6b331",
+      "absorbedCommits": [
+        "df8ccad4e14fa076ebd7f1981fe8e3b130d1eebe",
+        "e455a52e15a108ba2f59631ae7b1ccf3229338d4",
+        "830358dbd92f0df91bc4c11cfcecdf8a13dda13e",
+        "c2cab3d66b8f76a3a2c2a19932fd6301d2503be5"
+      ],
+      "absorbedChanges": [
+        "ch_0my8steq791d957eb2fec",
+        "ch_0my8v1l2x2b4f4c99edbb",
+        "ch_0my8xuirh037e657baf83",
+        "ch_0my8yf6et8a5231fa2b23"
+      ],
+      "resultTree": "434963a5e171d45d6a1de8f6d080a8a2dffabe28",
+      "createdAt": "2026-12-29T21:11:48.677Z"
+    }
+  ]
+}
