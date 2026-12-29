@@ -319,10 +319,12 @@ read [the label mapping](docs/agents/triage-labels.md).
 <!-- shared:shared-skills -->
 
 `end-session`, `handoff`, `lets-go`, `open-pr`, `land`, `dependabot`, `docs-updater`, `what-next`,
-`test-prover`, `ci-triage`, `records-audit` and `tldr` install from `jwh3times/skills`, and are
+`test-prover`, `ci-triage`, `records-audit`, `deliver` and `tldr` install from `jwh3times/skills`, and are
 never edited here: reinstalling overwrites a local edit.
 A fix goes upstream, and what they need to know about this repository goes in the settings files
-under `docs/agents/`, which each skill that needs them proposes on first run.
+under `docs/agents/`. Most skills propose missing settings on first run. To opt in to `deliver`,
+the maintainer must write both held-path lists and allow runs in the merging guide on `main`.
+See `.agents/skills/deliver/settings/delivery.md`.
 
 The other shared skills come from one `mattpocock/skills` snapshot, pinned by commit: v1.3.2 plus
 the unreleased upstream commits up to `4cf254eb8a`. It is the same in every repository, and its
@@ -335,7 +337,7 @@ Re-running the install is the update; never run `npx skills update`, which leave
 linked to its source instead of copied:
 
 ```bash
-npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s tldr -a codex --copy -y
+npx skills add jwh3times/skills -s end-session -s handoff -s lets-go -s open-pr -s land -s dependabot -s docs-updater -s what-next -s test-prover -s ci-triage -s records-audit -s deliver -s tldr -a codex --copy -y
 npx skills add mattpocock/skills#4cf254eb8ad1036500595515332f8b3030c25cce \
   -s ask-matt -s code-review -s codebase-design -s diagnosing-bugs -s domain-modeling -s grill-me \
   -s grill-with-docs -s grilling -s implement -s improve-codebase-architecture -s prototype \
@@ -350,8 +352,10 @@ node scripts/sync-agents.mjs
 `stamp-changelog.mjs` where this repository carries them, are canonical in `jwh3times/skills` with
 their tests: fix them there, then copy them here.
 `sync-agents.mjs` also writes the marked blocks in this file: change them in `jwh3times/skills`, not
-here. It registers `guard.mjs` in `.claude/settings.json`, which stops the commands and edits these
-rules forbid; this repository's own additions go in `docs/agents/guard.md`.
+here. It registers `guard.mjs` in `.claude/settings.json` and `.codex/hooks.json` to stop commands and
+edits these rules forbid. In Codex, review and trust the entry in `/hooks` after installation and
+whenever the entry changes. Codex skips untrusted hooks and lets `ask` through. This repository's
+own additions go in `docs/agents/guard.md`.
 
 <!-- /shared:shared-skills -->
 
