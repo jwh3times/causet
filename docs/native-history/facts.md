@@ -687,12 +687,18 @@ written, outside the profile
 ([`ordered-three-way-blobs/v1`](../canonical-json/README.md#encoder-registry)).
 So every resolution cst wrote validates on the copy as on the original
 (#428). A record written by hand in another order may validate on the
-original and not on the copy, which cannot know the order its note held. A
-parked fact crosses back as its bytes, at its place, but for one of reason
-`01` that a record of its attachment joins (§5.6): it crosses in that
-record's note, as its `legacy-note` record, or as nothing when it is only
-whitespace. So a fact crosses as
-its record in a note, IDs translated (ADR-0047, Constraints).
+original and not on the copy, which cannot know the order its note held.
+
+A parked fact crosses back as its bytes at its place, with two exceptions
+when its attachment also has current records (§5.6).
+
+- A note of reason `01` that the records can join crosses in their note as
+  a `legacy-note` record, or as nothing when it is only whitespace.
+- For an empty container of reason `05`, the bridge puts the attachment's
+  current records into its `records` array and writes a single note,
+  preserving the container's other members.
+
+So a fact crosses as its record in a note, IDs translated (ADR-0047, Constraints).
 
 ## 7. Reference vectors
 
