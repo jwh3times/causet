@@ -998,7 +998,12 @@ recorded it with `--actor` or `CAUSET_AGENT`, and refuses an operation's ID
 for its commit. Each also refuses, with the same code, where the Git-backed
 `cst provenance declare` would not write the record into the commit's note:
 one that is JSON but no note container, or that is over a container bound or
-would be with the record. A fact recorded natively outlives a re-import, which
+would be with the record. Both commands count the whole rewritten note,
+including extra members and the original schema name. If an earlier build
+imported only the records of a nonempty note, re-import the Git repository
+to include those details in the new view. Restoring the older view still
+counts only what it kept.
+A fact recorded natively outlives a re-import, which
 carries it onto the original's facts
 ([recording facts natively](docs/native-history/facts.md#44-recording-facts-natively)).
 `cst op log [-n <n>]` lists the operations, newest first, and
