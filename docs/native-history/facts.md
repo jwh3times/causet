@@ -91,7 +91,7 @@ A fact of state `00` is a record of one of
 native ID of each object it names that the store holds, where its Git ID
 stands in Git (§3.2). A **parked fact**, of state `01`, is
 what import could not take as a record, or a disputed copy (ADR-0047,
-decision 8), or a note that holds no record (§5.2, 4). It is kept for the
+decision 8), or a note container without its records (§5.2, 4). It is kept for the
 bridge, and no reader uses it as a record.
 
 ### 3.2 The record
@@ -158,7 +158,7 @@ fact; import parks it (§3.3).
 | `02` | a record import cannot take: of a family or version it does not know, invalid by its schema, outside the canonical profile, requiring an object the store does not hold (§3.2), or holding an unheld object's ID that a reader would take for a native one (cause `03`) | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `03` | a repeated copy: a record that gives what an earlier record of the same note gave, a fact or a parked fact of reason `02` | the attachment's Git ID | the record's `id`, when it is a string | the record's JSON text, as the note holds it |
 | `04` | a disputed copy, under `refs/causet/quarantine/` | the ref's name after `refs/causet/quarantine/`: the source lineage, `/`, and the record ID | the record ID in the ref's name | the ref's blob, whole |
-| `05` | an empty container: a note import can read that holds no record | the attachment's Git ID | absent | the note, whole, as Git combines it (§5.2) |
+| `05` | an empty container (§5.2, 4) | the attachment's Git ID | absent | the stored note with the elements of its `records` array removed, unchanged if already empty |
 
 `00` and `06`–`ff` are corrupt. The attachment's Git ID is the note's path
 with its fan-out removed, in lowercase hex. A record's JSON text is its
@@ -419,12 +419,14 @@ of a commit.
   but no `causet.note/v1` container, which is a parked fact of reason `01`
   (§3.3), and `resource-bound-exceeded` for a note that is over a note
   container bound, or that the record would take over it. The bounds measure
-  what the Git-backed command measures: the note as it was stored (§5.2),
-  which a parked fact of reason `01` or `05` holds, and the whole note a
-  rewrite would make of its text and every current record of the commit,
-  those recorded here included. They do not measure what no fact holds: the
-  members beside `records` of a container whose records import read. This
-  refusal comes after `already-exists`. Beside a note that is not JSON, or is
+  both the stored note (§5.2) and the whole note the Git-backed command
+  would write, including its final newline. The copy starts with the current
+  parked note of reason `01` or empty container of reason `05` (§5.2, 4), or
+  the default empty container when neither is present. It adds every current
+  record of the commit, including those recorded here, and the proposed
+  record. An undo or restore selects the container and records together
+  through the view's shared heads.
+  This refusal comes after `already-exists`. Beside a note that is not JSON, or is
   only whitespace, the fact is recorded as beside no note: it retires
   nothing, and the inventory (§5.6) and the bridge (§6) join the two (#566).
 - **Output:** the document the Git-backed `cst provenance declare` prints,
@@ -521,6 +523,18 @@ Each note gives facts:
    of reason `05`, whether or not the store holds its attachment. No record
    stands for the note, and the Git-backed reader counts it and checks its
    attachment all the same (#533).
+   **A nonempty container** also gives an empty container of reason `05`
+   when it has any member besides `schema` and `records`, or uses the legacy
+   schema name. These affect the size of a rewrite (§4.4). Import keeps the
+   combined bytes, cutting out the first element through the last, inclusive,
+   from the last `records` array. This preserves whitespace around the elements
+   and the original bytes before UTF-8 replacement. A standard container
+   holding only the current schema and records needs no such fact.
+
+   A view imported by a build that kept only the records of a nonempty
+   container has no fact for its other members. Re-importing the original
+   supplies that fact for the new view. Restoring an earlier view still
+   measures only what that view holds.
 
 A record that is valid by its schema but not by the checks across records,
 such as a resolution whose ref is missing, is still a fact: the reader's
@@ -673,12 +687,18 @@ written, outside the profile
 ([`ordered-three-way-blobs/v1`](../canonical-json/README.md#encoder-registry)).
 So every resolution cst wrote validates on the copy as on the original
 (#428). A record written by hand in another order may validate on the
-original and not on the copy, which cannot know the order its note held. A
-parked fact crosses back as its bytes, at its place, but for one of reason
-`01` that a record of its attachment joins (§5.6): it crosses in that
-record's note, as its `legacy-note` record, or as nothing when it is only
-whitespace. So a fact crosses as
-its record in a note, IDs translated (ADR-0047, Constraints).
+original and not on the copy, which cannot know the order its note held.
+
+A parked fact crosses back as its bytes at its place, with two exceptions
+when its attachment also has current records (§5.6).
+
+- A note of reason `01` that the records can join crosses in their note as
+  a `legacy-note` record, or as nothing when it is only whitespace.
+- For an empty container of reason `05`, the bridge puts the attachment's
+  current records into its `records` array and writes a single note,
+  preserving the container's other members.
+
+So a fact crosses as its record in a note, IDs translated (ADR-0047, Constraints).
 
 ## 7. Reference vectors
 

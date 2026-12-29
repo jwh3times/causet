@@ -76,19 +76,18 @@ pub fn facts_of_notes(
     // Git-backed reader reads only blob notes (§5.2).
     let Some(bytes) = note.bytes.as_deref() else { continue };
     let place = note.attachment.as_bytes().to_vec();
-    let Some(records) = records_of(bytes) else {
+    let Some(container) = read_container(bytes) else {
       facts.push(Fact::Parked { reason: Reason::Unreadable, place, id: None, bytes: bytes.to_vec() });
       continue;
     };
-    // No record holds an empty container's place, so a parked fact does: the
-    // Git-backed reader counts the note and checks its attachment (§5.2, 4).
-    if records.is_empty() {
-      facts.push(Fact::Parked { reason: Reason::Empty, place, id: None, bytes: bytes.to_vec() });
-      continue;
+    // Keep the container in the same view as its records. A write after
+    // undo or restore must see that view's members beside records (§5.2, 4).
+    if let Some(bytes) = container.empty {
+      facts.push(Fact::Parked { reason: Reason::Empty, place: place.clone(), id: None, bytes });
     }
     // How many of the note's records have given each fact, parked ones too.
     let mut given: HashMap<NativeId, u64> = HashMap::new();
-    for (record, text) in records {
+    for (record, text) in container.records {
       let parked = |reason, bytes| Fact::Parked {
         reason,
         place: place.clone(),
@@ -105,32 +104,44 @@ pub fn facts_of_notes(
   facts
 }
 
-/// A readable container's records, each with its JSON text as the note
-/// holds it, or `None` for a note that is not one: over the note container
+struct Container {
+  /// Each record with its JSON text as the note holds it.
+  records: Vec<(Value, Vec<u8>)>,
+  /// The stored note without its records, when the records alone do not
+  /// account for the note (§5.2, 4).
+  empty: Option<Vec<u8>>,
+}
+
+/// A readable note container, or `None` for a note over the container
 /// bounds, not JSON, or not a `causet.note/v1` container (§5.2, 1).
-fn records_of(bytes: &[u8]) -> Option<Vec<(Value, Vec<u8>)>> {
+fn read_container(bytes: &[u8]) -> Option<Container> {
   let NoteText::Text(text) = NoteText::of(bytes) else {
     return None;
   };
   let parsed = json::parse(&text).ok()?;
-  let schema = canonical_schema(&member_text(&parsed, "schema")?);
-  let Some(Value::Array(records)) = causet_model::js::get(Some(&parsed), "records") else {
+  let schema = member_text(&parsed, "schema")?;
+  let Value::Object(note) = parsed else { return None };
+  let Some(Value::Array(records)) = note.get("records") else {
     return None;
   };
-  if schema != NOTE_SCHEMA || !within_bound("noteContainerRecords", records.len() as u64) {
+  if canonical_schema(&schema) != NOTE_SCHEMA || !within_bound("noteContainerRecords", records.len() as u64) {
     return None;
   }
-  let spans = record_spans(text.as_bytes())?;
+  // Remove the elements from the stored bytes, before UTF-8 replacement
+  // can make the empty container longer than the stored note (#563).
+  let spans = record_spans(bytes)?;
   if spans.len() != records.len() {
     return None;
   }
-  Some(
-    records
-      .iter()
-      .cloned()
-      .zip(spans.into_iter().map(|(start, end)| text.as_bytes()[start..end].to_vec()))
-      .collect(),
-  )
+  let empty = if records.is_empty() {
+    Some(bytes.to_vec())
+  } else if note.len() > 2 || schema != NOTE_SCHEMA {
+    Some([&bytes[..spans.first()?.0], &bytes[spans.last()?.1..]].concat())
+  } else {
+    None
+  };
+  let texts = spans.into_iter().map(|(start, end)| String::from_utf8_lossy(&bytes[start..end]).into_owned().into_bytes());
+  Some(Container { records: records.iter().cloned().zip(texts).collect(), empty })
 }
 
 /// A record's member, when it is a string.
@@ -302,10 +313,10 @@ const RESOLUTION_SCHEMA: &str = "causet.resolution/v1";
 pub fn roots_of_notes(notes: &[Note], format: &str, held: impl Fn(&str) -> bool) -> Vec<String> {
   let mut roots = Vec::new();
   for note in notes {
-    let Some(records) = note.bytes.as_deref().and_then(records_of) else {
+    let Some(container) = note.bytes.as_deref().and_then(read_container) else {
       continue;
     };
-    for (record, _) in records {
+    for (record, _) in container.records {
       let Ok(ids) = acceptance(&record, &note.attachment, format, &mut |id| held(id)) else {
         continue;
       };
@@ -341,15 +352,13 @@ pub fn notes_commit_action(payload: &[u8]) -> (Option<ActionActor>, Option<Time>
 /// first byte to its last, in a text already parsed as JSON: of its last
 /// `records` member, whose value `JSON.parse` keeps.
 fn record_spans(text: &[u8]) -> Option<Vec<(usize, usize)>> {
-  let mut at = skip_space(text, 0);
-  if text.get(at) != Some(&b'{') {
-    return None;
-  }
-  at = skip_space(text, at + 1);
+  // The decoded, trimmed text parsed as an object. Its opening brace
+  // follows any leading ECMAScript whitespace, including a BOM.
+  let mut at = skip_space(text, text.iter().position(|&byte| byte == b'{')? + 1);
   let mut found = None;
   while text.get(at) != Some(&b'}') {
     let key_end = value_end(text, at)?;
-    let key = json::parse(std::str::from_utf8(&text[at..key_end]).ok()?).ok()?;
+    let key = json::parse(&String::from_utf8_lossy(&text[at..key_end])).ok()?;
     at = skip_space(text, key_end);
     if text.get(at) != Some(&b':') {
       return None;
