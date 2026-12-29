@@ -1277,6 +1277,21 @@ test("a record that takes its commit's whole note to exactly a container bound i
   assert.deepEqual(diagnostics.filter((item) => item.code === "oversize-record").map((item) => item.subject), [translate(commits[6])]);
 });
 
+test("native provenance after undo ignores the foreign note of the undone import", () => {
+  const history = makeSpelledNotes("sha1", 1, ([id]) => [[id, '{"schema":"causet.note/v1","records":[0]}']]);
+  const native = (...args) => cstWithoutGit(history.native, [...args, "--json"]);
+  const view = () => JSON.parse(native("op", "show").stdout).view;
+  const original = view();
+  const declare = () => native("provenance", "declare", "HEAD", "--generated-by", "model", "--actor", "T");
+  noteAndImport(history, "HEAD", "[]");
+  assert.equal(JSON.parse(declare().stdout).code, "wrong-record-family");
+  const undo = native("op", "undo", "--actor", "T");
+  assert.equal(undo.status, 0, undo.stdout);
+  assert.deepEqual(view(), original);
+  const accepted = declare();
+  assert.equal(accepted.status, 0, accepted.stdout);
+});
+
 for (const format of ["sha1", "sha256"]) {
   test(`native provenance counts members beside records in the rewritten note (${format})`, () => {
     const container = (record, other) => ({ schema: "causet.note/v1", records: [record], other });
@@ -1309,15 +1324,16 @@ for (const format of ["sha1", "sha256"]) {
         ];
       });
       const native = (...args) => cstWithoutGit(history.native, args);
-      const write = (id, ...flags) => review
-        ? native("provenance", "review", id, "--actor", "reviewer", ...flags)
-        : native("provenance", "declare", id, ...by, "--actor", "C O Mitter", ...flags);
+      const writeArgs = (id, ...flags) => review
+        ? ["provenance", "review", id, "--actor", "reviewer", ...flags]
+        : ["provenance", "declare", id, ...by, "--actor", "C O Mitter", ...flags];
+      const write = (...args) => native(...writeArgs(...args));
       const state = (id) => ({
         entries: JSON.parse(native("provenance", id, "--json").stdout).entries,
         operation: JSON.parse(native("op", "show", "--json").stdout).id,
         counts: [TYPES.fact, TYPES.factLogEntry, TYPES.operation].map((type) => heldBodies(history.native, type).size),
       });
-      for (const id of ["HEAD~2", "HEAD"]) {
+      const refused = (id) => {
         const before = state(id);
         const expected = original(history, id, "--json");
         assert.equal(expected.status, 1, expected.stdout);
@@ -1325,21 +1341,29 @@ for (const format of ["sha1", "sha256"]) {
         assert.equal(code, "resource-bound-exceeded");
         const answer = write(id, "--json");
         assert.equal(answer.status, 1, answer.stdout);
-        assert.equal(JSON.parse(answer.stdout).code, code);
-        assert.equal(JSON.parse(answer.stdout).message, message);
+        assert.deepEqual(JSON.parse(answer.stdout), JSON.parse(expected.stdout));
         const human = write(id);
         assert.equal(human.status, 1);
         assert.ok(human.stderr.includes(message), human.stderr);
         assert.equal(human.stderr, original(history, id).stderr);
         assert.deepEqual(state(id), before);
-      }
+        return JSON.parse(expected.stdout);
+      };
+      refused("HEAD~2");
+      const over = refused("HEAD");
+      const initial = state("HEAD").operation;
 
       // Only the sibling changed. The imported record must be counted once,
       // and the next write must count the native record too.
       noteAndImport(history, "HEAD", JSON.stringify(exact));
+      refused("HEAD~2");
+      const fresh = cst(history.root, ["import", "source", "fresh"]);
+      assert.equal(fresh.status, 0, fresh.stderr);
       const reference = original(history, "HEAD", "--json");
       assert.equal(reference.status, 0, reference.stdout);
       assert.equal(history.run(["notes", "--ref=causet", "show", "HEAD"]).length, NOTE_BYTES);
+      const control = cstWithoutGit(path.join(history.root, "fresh"), writeArgs("HEAD", "--json"));
+      assert.equal(control.status, 0, control.stdout);
       const accepted = write("HEAD", "--json");
       assert.equal(accepted.status, 0, accepted.stdout);
       const before = state("HEAD");
@@ -1348,6 +1372,16 @@ for (const format of ["sha1", "sha256"]) {
       assert.equal(next.status, 1);
       assert.equal(JSON.parse(next.stdout).code, review ? "resource-bound-exceeded" : "already-exists");
       assert.deepEqual(state("HEAD"), before);
+
+      // Restoring the first import must also restore its one extra byte.
+      const restored = native("op", "restore", initial, "--actor", "T", "--json");
+      assert.equal(restored.status, 0, restored.stdout);
+      const earlier = state("HEAD");
+      assert.deepEqual(earlier.entries, []);
+      const again = write("HEAD", "--json");
+      assert.equal(again.status, 1, again.stdout);
+      assert.deepEqual(JSON.parse(again.stdout), over);
+      assert.deepEqual(state("HEAD"), earlier);
     }
   });
 }

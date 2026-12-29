@@ -175,6 +175,31 @@ fn a_container_with_no_record_is_one_parked_fact_holding_the_note_whole() {
 }
 
 #[test]
+fn the_empty_container_keeps_the_stored_bytes_beside_the_last_records_array() {
+  // Replacement changes the length of both the member name and the record.
+  // The stored container keeps its bytes, the record keeps its decoded text.
+  let start = b"\xef\xbb\xbf{\"\xff\":1,\"schema\":\"causet.note/v1\",\"records\":[9],\"rec\\u006frds\":[ ";
+  let end = b" ]}\n";
+  let note = Note { attachment: EXAMPLE_GIT.into(), bytes: Some([&start[..], b"0, \"\xff\"", end].concat()) };
+  let place = EXAMPLE_GIT.as_bytes().to_vec();
+  assert_eq!(
+    parked(&facts_of_notes(&[note], "sha1", held)),
+    vec![
+      (Reason::Empty, place.clone(), None, [&start[..], end].concat()),
+      (Reason::Untaken(Cause::Invalid), place.clone(), None, b"0".to_vec()),
+      (Reason::Untaken(Cause::Invalid), place.clone(), None, "\"\u{fffd}\"".as_bytes().to_vec()),
+    ]
+  );
+  // Even without extra members the legacy schema changes the rewrite size.
+  let legacy = br#"{"schema":"vcs-lab.note/v1","records":[0]}"#;
+  let note = Note { attachment: EXAMPLE_GIT.into(), bytes: Some(legacy.to_vec()) };
+  assert_eq!(
+    parked(&facts_of_notes(&[note], "sha1", held))[0],
+    (Reason::Empty, place, None, br#"{"schema":"vcs-lab.note/v1","records":[]}"#.to_vec())
+  );
+}
+
+#[test]
 fn a_note_that_is_not_content_gives_no_fact_as_the_git_backed_reader_reads_none() {
   // A tree or a commit as a note: the Git-backed reader reads only blob
   // notes, so it reports nothing for one, and the copy must report what the
