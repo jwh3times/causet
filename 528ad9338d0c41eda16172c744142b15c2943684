@@ -1,0 +1,29 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.landing/v1",
+      "type": "landing",
+      "id": "land_0my9pp358cf5a319f3a79",
+      "mode": "compact",
+      "sourceRef": "fix/575-combined-record-bound",
+      "sourceHead": "826571e3116672f5e4899c7e5109f1c77c84d196",
+      "sourceSubject": "fix: read the provenance subject once per commit to avoid repeated Git launches",
+      "targetBefore": "36b5f906ab7e06e2b41f7a34ddf7d65c0ce703a5",
+      "landingCommit": "528ad9338d0c41eda16172c744142b15c2943684",
+      "base": "36b5f906ab7e06e2b41f7a34ddf7d65c0ce703a5",
+      "absorbedCommits": [
+        "68d87d6c775feebb1145348f222e6465d0886da5",
+        "796395c27b449a6fed053d709622de244101e7ee",
+        "826571e3116672f5e4899c7e5109f1c77c84d196"
+      ],
+      "absorbedChanges": [
+        "ch_0my9kxrblaf04c62a876f",
+        "ch_0my9kxxar2807a0844dc8",
+        "ch_0my9nael9346b0ed8a151"
+      ],
+      "resultTree": "a660f2698056246d96a9697e4ca9af5a4887c3bc",
+      "createdAt": "2026-12-30T05:46:06.248Z"
+    }
+  ]
+}
