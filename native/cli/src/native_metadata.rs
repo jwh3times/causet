@@ -19,7 +19,7 @@ use crate::native::{print, report};
 use crate::native_facts::{current, git_form};
 use crate::native_revision::{Object as Kind, Repository};
 use crate::notes_write::rewritten_note;
-use crate::record_source::{Container, RecordSource};
+use crate::record_source::{Container, Contents, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
 use causet_engine::locations::{CURRENT_NAMES, LEGACY_NAMES, Names};
 use causet_engine::types::{ObjectRecord, RefEntry};
@@ -180,22 +180,23 @@ impl<'a> NativeInventory<'a> {
         }
       }
     }
+    let stored = |bytes: &[u8]| Some(Contents::Stored(NoteText::of(bytes)));
     for (attachment, id, bytes) in unreadable {
       match records.get(&attachment).and_then(|texts| with_records(&attachment, &bytes, texts)) {
         Some(whole) => {
           records.insert(attachment, whole);
         }
-        None => self.containers.push(Container { target: attachment, id: id.hex(), note: Some(NoteText::of(&bytes)) }),
+        None => self.containers.push(Container { target: attachment, id: id.hex(), contents: stored(&bytes) }),
       }
     }
     for (attachment, bytes) in empty {
       if !records.contains_key(&attachment) {
-        self.containers.push(Container { id: attachment.clone(), target: attachment, note: Some(NoteText::of(&bytes)) });
+        self.containers.push(Container { id: attachment.clone(), target: attachment, contents: stored(&bytes) });
       }
     }
     for (attachment, texts) in records {
       let note = format!("{{\"schema\":\"causet.note/v1\",\"records\":[{}]}}", texts.join(","));
-      self.containers.push(Container { id: attachment.clone(), target: attachment, note: Some(NoteText::Text(note)) });
+      self.containers.push(Container { id: attachment.clone(), target: attachment, contents: Some(Contents::Assembled(note)) });
     }
     Ok(())
   }

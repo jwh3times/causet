@@ -3,7 +3,7 @@
 //! over a record source (`record_source`). Notes are shared-portable and
 //! untrusted, so every disposition here is non-fatal (ADR-0020).
 
-use crate::record_source::{Container, RecordSource};
+use crate::record_source::{Container, Contents, RecordSource};
 use causet_engine::errors::GitResult;
 use causet_model::js::{get, locale_compare, nullish, text as js_text};
 use causet_model::json::{Object, Value, lossy, parse, string};
@@ -13,12 +13,23 @@ use std::collections::HashMap;
 
 pub const NOTE_SCHEMA: &str = "causet.note/v1";
 
-/// `classifyNoteText(text)`'s records: an empty container, the records of an
-/// accepted one, or one opaque `legacy-note` record for text that is not JSON.
+/// `classifyNoteText(text)`'s records of a stored note: none of one over a
+/// container bound, and otherwise what `records_in` reads.
 pub fn note_records(text: &NoteText) -> Vec<Value> {
   let NoteText::Text(text) = text else {
     return Vec::new();
   };
+  let records = records_in(text);
+  if !within_bound("noteContainerRecords", records.len() as u64) {
+    return Vec::new();
+  }
+  records
+}
+
+/// The records of a container's text, however many: none of an empty text or
+/// of JSON that is no container, or one opaque `legacy-note` record for text
+/// that is not JSON.
+fn records_in(text: &str) -> Vec<Value> {
   if text.is_empty() {
     return Vec::new();
   }
@@ -32,14 +43,10 @@ pub fn note_records(text: &NoteText) -> Vec<Value> {
     Some(Value::String(units)) => Some(canonical_schema(&lossy(units))),
     _ => None,
   };
-  let records = match get(Some(&parsed), "records") {
-    Some(Value::Array(records)) if schema.as_deref() == Some(NOTE_SCHEMA) => records,
-    _ => return Vec::new(),
-  };
-  if !within_bound("noteContainerRecords", records.len() as u64) {
-    return Vec::new();
+  match get(Some(&parsed), "records") {
+    Some(Value::Array(records)) if schema.as_deref() == Some(NOTE_SCHEMA) => records.clone(),
+    _ => Vec::new(),
   }
-  records.clone()
 }
 
 /// `{ ...record, attachedTo }`: a record's own members, or a string's or an
@@ -70,7 +77,10 @@ fn attached(record: &Value, target: &str) -> Value {
 /// A container's records as the readers see them, or `None` when the
 /// container is missing or is not a blob.
 fn container_records(container: &Container) -> Option<Vec<Value>> {
-  container.note.as_ref().map(note_records)
+  container.contents.as_ref().map(|contents| match contents {
+    Contents::Stored(note) => note_records(note),
+    Contents::Assembled(text) => records_in(text),
+  })
 }
 
 /// `recordsForEntries(entries, cwd)`: every record of the containers, each
@@ -133,7 +143,7 @@ mod tests {
       container("c2", &container_of(r#"{"id":"late","createdAt":"2026-02-01T00:00:00.000Z"}"#)),
       container("c1", &container_of(r#"{"id":"early","createdAt":"2026-01-01T00:00:00.000Z"}"#)),
       container("c3", "  not json  "),
-      Container { target: "c4".into(), id: "gone".into(), note: None },
+      Container { target: "c4".into(), id: "gone".into(), contents: None },
       container("c5", "{\"schema\":\"causet.other/v1\",\"records\":[{\"id\":\"ignored\"}]}"),
     ]);
     let records: Vec<String> = list_note_records(&source).unwrap().iter().map(stringify).collect();
@@ -157,5 +167,19 @@ mod tests {
     assert_eq!(notes.len(), 2);
     assert_eq!(notes["c1"].iter().map(stringify).collect::<Vec<_>>(), [r#"{"id":"one"}"#]);
     assert!(notes["c2"].is_empty());
+  }
+
+  #[test]
+  fn the_record_bound_holds_for_a_stored_note_and_not_for_a_container_made_of_facts() {
+    let full = (1..).find(|count| !within_bound("noteContainerRecords", count + 1)).unwrap() as usize;
+    let read = |count: usize, contents: fn(String) -> Contents| {
+      let text = container_of(&vec!["{}"; count].join(","));
+      let source = Containers(vec![Container { target: "c1".into(), id: "n1".into(), contents: Some(contents(text)) }]);
+      (list_note_records(&source).unwrap().len(), read_notes(&["c1".to_string()], &source).unwrap()["c1"].len())
+    };
+    let stored = |text: String| Contents::Stored(NoteText::of(text.as_bytes()));
+    assert_eq!(read(full, stored), (full, full));
+    assert_eq!(read(full + 1, stored), (0, 0));
+    assert_eq!(read(full + 1, Contents::Assembled), (full + 1, full + 1));
   }
 }
