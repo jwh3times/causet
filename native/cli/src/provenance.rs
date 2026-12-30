@@ -100,11 +100,12 @@ fn entries(commits: &[String], source: &dyn RecordSource, reads: &dyn CommitRead
     let Some((_, records)) = found.iter().find(|(candidate, _)| candidate == commit) else {
       continue;
     };
+    let subject = string(&reads.subject(commit)?);
     for record in records {
       let member = |name: &str| get(Some(record), name);
       let mut entry = Object::new();
       entry.set("commit", string(commit));
-      entry.set("subject", string(&reads.subject(commit)?));
+      entry.set("subject", subject.clone());
       if let Some(id) = member("id") {
         entry.set("id", id.clone());
       }
@@ -474,6 +475,35 @@ mod tests {
   use super::*;
   use crate::record_source::fake::{Containers, container};
   use causet_model::json::stringify;
+
+  #[test]
+  fn entries_read_the_subject_once_per_commit_with_provenance() {
+    #[derive(Default)]
+    struct Reads(std::cell::RefCell<Vec<String>>);
+
+    impl CommitReads for Reads {
+      fn resolve(&self, _: &str) -> GitResult<String> {
+        unreachable!()
+      }
+
+      fn reachable(&self, _: &str) -> GitResult<Vec<String>> {
+        unreachable!()
+      }
+
+      fn subject(&self, commit: &str) -> GitResult<String> {
+        self.0.borrow_mut().push(commit.to_owned());
+        Ok(format!("subject of {commit}"))
+      }
+    }
+
+    let note = r#"{"schema":"causet.note/v1","records":[{"schema":"causet.provenance/v1","id":"a"},{"schema":"causet.provenance/v1","id":"b"}]}"#;
+    let source = Containers(vec![container("c1", note), container("c3", note)]);
+    let reads = Reads::default();
+    let rows = entries(&["c1", "c2", "c3"].map(String::from), &source, &reads).unwrap();
+    let subjects: Vec<_> = rows.iter().map(|row| text(get(Some(row), "subject"))).collect();
+    assert_eq!(subjects, ["subject of c1", "subject of c1", "subject of c3", "subject of c3"]);
+    assert_eq!(reads.0.into_inner(), ["c1", "c3"]);
+  }
 
   #[test]
   fn a_commits_provenance_is_the_provenance_records_the_source_attaches_to_it() {
