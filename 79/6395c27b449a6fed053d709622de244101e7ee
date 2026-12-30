@@ -1,0 +1,21 @@
+{
+  "schema": "causet.note/v1",
+  "records": [
+    {
+      "schema": "causet.provenance/v1",
+      "type": "provenance",
+      "id": "prov_0my9kxxdzac1afe4f3d3c",
+      "commit": "796395c27b449a6fed053d709622de244101e7ee",
+      "changeId": "ch_0my9kxxar2807a0844dc8",
+      "actors": [
+        {
+          "role": "generated",
+          "actor": "gpt-6"
+        }
+      ],
+      "origin": "declared",
+      "carriedFrom": [],
+      "createdAt": "2026-12-30T03:33:00.359Z"
+    }
+  ]
+}
