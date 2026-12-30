@@ -26,7 +26,7 @@ use crate::notes::NOTE_SCHEMA;
 use crate::notes_write::rewritten_note;
 use crate::parsed::Parsed;
 use crate::provenance::{CommitReads, PROVENANCE_SCHEMA};
-use crate::record_source::{Container, RecordSource};
+use crate::record_source::{Container, Contents, RecordSource};
 use causet_engine::errors::{GitError, GitResult};
 use causet_history::action::ActionActor;
 use causet_history::catalog::Catalogs;
@@ -69,7 +69,7 @@ impl<'a> FactLog<'a> {
         Err(error) if error.code == "not-found" => subject.hex(),
         Err(error) => return Err(error),
       };
-      containers.push((order, Container { target: subject.hex(), id: subject.hex(), note: Some(NoteText::Text(text)) }));
+      containers.push((order, Container { target: subject.hex(), id: subject.hex(), contents: Some(Contents::Assembled(text)) }));
     }
     containers.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(containers.into_iter().map(|(_, container)| container).collect())

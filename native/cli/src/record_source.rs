@@ -18,6 +18,19 @@ use causet_engine::types::NoteEntry;
 use causet_model::note::NoteText;
 use std::collections::{HashMap, HashSet};
 
+/// What a container says, and whether a note says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Contents {
+  /// A stored note's text, or that it is over `noteContainerBytes`. Its
+  /// reader holds its records to `noteContainerRecords` too.
+  Stored(NoteText),
+  /// The container a native repository makes of an attachment's facts. It is
+  /// stored nowhere, so neither bound of a stored note says anything of it:
+  /// an import and a native write can together give more records than one
+  /// note holds, and each of them is read (facts.md §5.6, #575).
+  Assembled(String),
+}
+
 /// One container of records and the object it is attached to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
@@ -26,10 +39,8 @@ pub struct Container {
   /// The container's own ID: a note blob's object ID over Git.
   pub id: String,
   /// What the container says, or `None` when it is missing or is not a
-  /// blob. A stored note's is taken by `NoteText::of`, which measures it; a
-  /// container a native repository makes of its facts is stored nowhere, so
-  /// the bound of a stored note says nothing of it.
-  pub note: Option<NoteText>,
+  /// blob.
+  pub contents: Option<Contents>,
 }
 
 /// A source of record containers.
@@ -91,7 +102,7 @@ impl<'a> Notes<'a> {
       entries
         .into_iter()
         .map(|entry| Container {
-          note: notes.get(&entry.note).cloned().flatten(),
+          contents: notes.get(&entry.note).cloned().flatten().map(Contents::Stored),
           target: entry.target,
           id: entry.note,
         })
@@ -129,12 +140,12 @@ pub(crate) mod fake {
   /// An in-memory source, for the readers' unit tests.
   pub struct Containers(pub Vec<Container>);
 
-  /// A container holding `text`, attached to `target`.
+  /// A stored note holding `text`, attached to `target`.
   pub fn container(target: &str, text: &str) -> Container {
     Container {
       target: target.to_string(),
       id: format!("container-of-{target}"),
-      note: Some(NoteText::of(text.as_bytes())),
+      contents: Some(Contents::Stored(NoteText::of(text.as_bytes()))),
     }
   }
 

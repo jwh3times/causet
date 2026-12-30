@@ -13,7 +13,7 @@
 use crate::import::{is_rejected, rejected_digests};
 use crate::metadata::{Findings, findings};
 use crate::notes_write::{NoteKind, classify_note_text};
-use crate::record_source::{Container, RecordSource};
+use crate::record_source::{Container, Contents, RecordSource};
 use crate::records::short;
 use causet_engine::engine::{self, NoteTreeEntry, parse_note_tree};
 use causet_engine::errors::{GitError, GitResult};
@@ -430,11 +430,12 @@ impl RecordSource for NotesOf<'_> {
           Container {
             target,
             id: notes.iter().next().cloned().unwrap_or_default(),
-            note: match texts.as_slice() {
+            contents: match texts.as_slice() {
               [] => None,
               [text] => Some(NoteText::of(text)),
               several => Some(NoteText::of(&several.iter().map(|text| text.as_slice()).collect::<Vec<_>>().join(&b"\n\n"[..]))),
-            },
+            }
+            .map(Contents::Stored),
           }
         })
         .collect(),

@@ -639,9 +639,14 @@ Git-backed report with the same validators, over the same records:
   note, when records written at the same time cross a bound only together,
   since each write measures the view it started from, or when an earlier
   build wrote the record (#566). A container the copy makes of records is
-  stored nowhere, so `noteContainerBytes`, which measures a note as it is
-  stored, does not apply to it: its records are read however long native IDs
-  or decoding made them (#563). `noteContainerRecords` does apply. A parked
+  stored nowhere, so neither bound of a stored note applies to it, here or
+  for `cst provenance` and `cst receipts`. Its records are read however long
+  native IDs or decoding made them (#563), and however many there are: a
+  record made natively outlives a re-import
+  ([operations.md §4.2](operations.md#42-the-import-operation)), so beside
+  a full imported note it makes one more than `noteContainerRecords` (#575).
+  Both bounds still hold for a note the original stored, which is a parked
+  fact of reason `01` when it is over one, and for a write (§4.4). A parked
   fact of reason `02` or `03` that the validators accept, such as a record
   holding a fraction, is reported unused with a `parked-fact` warning naming
   its reason, since no reader uses it (§3.3). Beside its `attachment`, the

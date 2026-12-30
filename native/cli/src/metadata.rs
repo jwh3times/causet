@@ -6,7 +6,7 @@
 use crate::envelope::io_failure;
 use crate::lineage::repository_lineage;
 use crate::migration::advanced_legacy_refs;
-use crate::record_source::{Container, Notes, RecordSource};
+use crate::record_source::{Container, Contents, Notes, RecordSource};
 use crate::records::short;
 use crate::store::read_json;
 use causet_engine::errors::{GitError, GitResult};
@@ -179,11 +179,12 @@ fn is_commit(object: Option<&ObjectRecord>) -> bool {
 }
 
 /// `parseNoteObject(object, entry, diagnostics)`: a container's records, or
-/// `None` with its diagnostic.
+/// `None` with its diagnostic. Only a stored note is held to the container
+/// bounds.
 fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Option<Vec<Value>> {
   let (note, target) = (&container.id, &container.target);
   let subject = || string(target);
-  let Some(text) = &container.note else {
+  let Some(contents) = &container.contents else {
     diagnostics.add(
       "missing-note-object",
       "error",
@@ -194,19 +195,23 @@ fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Op
     );
     return None;
   };
-  let NoteText::Text(text) = text else {
-    diagnostics.add(
-      "oversize-record",
-      "warning",
-      "shared-portable",
-      subject(),
-      format!(
-        "The attached note exceeds the noteContainerBytes bound of {}.",
-        bound("noteContainerBytes")
-      ),
-      Vec::new(),
-    );
-    return None;
+  let (text, stored) = match contents {
+    Contents::Stored(NoteText::Text(text)) => (text, true),
+    Contents::Assembled(text) => (text, false),
+    Contents::Stored(NoteText::Oversize) => {
+      diagnostics.add(
+        "oversize-record",
+        "warning",
+        "shared-portable",
+        subject(),
+        format!(
+          "The attached note exceeds the noteContainerBytes bound of {}.",
+          bound("noteContainerBytes")
+        ),
+        Vec::new(),
+      );
+      return None;
+    }
   };
   let Ok(parsed) = parse(text) else {
     diagnostics.add(
@@ -254,7 +259,7 @@ fn parse_note_object(container: &Container, diagnostics: &mut Diagnostics) -> Op
     );
     return None;
   }
-  if !within_bound("noteContainerRecords", records.len() as u64) {
+  if stored && !within_bound("noteContainerRecords", records.len() as u64) {
     diagnostics.add(
       "oversize-record",
       "warning",

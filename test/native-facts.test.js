@@ -10,12 +10,13 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { testEnv } from "../test-support/git-environment.js";
 import { cstCommand, cstPrefix } from "../test-support/cst-command.js";
 import { CASES, history as generatedHistory, stream } from "../test-support/generated-histories.js";
@@ -42,12 +43,23 @@ function cst(cwd, args, env = OPT_IN) {
   return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env: testEnv(env), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-/** `cst` with no Git on `PATH`, so any Git process it started would fail. */
-function cstWithoutGit(cwd, args) {
+/** The options that run `cst` with no Git on `PATH`, so any Git process it started would fail. */
+function withoutGit(cwd) {
   const noGit = fs.mkdtempSync(path.join(scratch(), "no-git-"));
   const env = Object.fromEntries(Object.entries(testEnv(OPT_IN)).filter(([name]) => name.toUpperCase() !== "PATH"));
   env.PATH = noGit;
-  return spawnSync(cstCommand, [...cstPrefix(), ...args], { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 };
+}
+
+/** `cst` with no Git. */
+function cstWithoutGit(cwd, args) {
+  return spawnSync(cstCommand, [...cstPrefix(), ...args], withoutGit(cwd));
+}
+
+/** What each of several reads prints, run side by side with no Git; each must succeed. */
+function readsWithoutGit(cwd, reads) {
+  const run = promisify(execFile);
+  return Promise.all(reads.map(async (args) => (await run(cstCommand, [...cstPrefix(), ...args], withoutGit(cwd))).stdout));
 }
 
 /**
@@ -1383,6 +1395,119 @@ for (const format of ["sha1", "sha256"]) {
       assert.deepEqual(JSON.parse(again.stdout), over);
       assert.deepEqual(state("HEAD"), earlier);
     }
+  });
+}
+
+/**
+ * That two long lists are the same, shown by the first place they differ:
+ * a diff of thousands of records takes a minute and more memory than there is.
+ */
+function assertSameList(actual, expected, message) {
+  const at = expected.findIndex((item, k) => !isDeepStrictEqual(actual[k], item));
+  if (at >= 0) assert.deepEqual(actual[at], expected[at], `${message}: item ${at}`);
+  assert.equal(actual.length, expected.length, `${message}: how many`);
+}
+
+for (const format of ["sha1", "sha256"]) {
+  test(`every record is read on the copy where an import and a review together take a commit over the record bound, which still holds for a stored note and for a write (${format})`, async () => {
+    const full = registry().bounds.noteContainerRecords;
+    // How many records each commit's note gets, and whether the copy
+    // recorded a review on the commit first.
+    const cases = [[full, false], [full - 1, true], [full, true], [full + 1, false], [full + 1, true]];
+    const history = makeSpelledNotes(format, cases.length, () => []);
+    const original = (...args) => {
+      const { status, stdout, stderr } = cst(history.repo, args, {});
+      assert.equal(status, 0, stderr);
+      return stdout;
+    };
+    const translate = translator(history);
+    const commits = history.git("rev-list", "--reverse", "main").split("\n");
+    const native = (...args) => cstWithoutGit(history.native, args);
+    const answered = (...args) => {
+      const { status, stdout, stderr } = native(...args);
+      assert.equal(status, 0, `${args.join(" ")}: ${stdout.slice(0, 2000)}${stderr}`);
+      return stdout;
+    };
+    const review = (commit, reviewer) => native("provenance", "review", translate(commit), "--actor", reviewer, "--json");
+    const reviews = cases.map(([, reviewed], k) => {
+      if (!reviewed) return [];
+      const written = review(commits[k], "T");
+      assert.equal(written.status, 0, written.stdout);
+      return [JSON.parse(written.stdout).provenance.id];
+    });
+    const entries = (commit) => JSON.parse(answered("provenance", translate(commit), "--json")).entries.map(({ id }) => id);
+    assert.deepEqual(commits.map(entries), reviews, "each review is read before the import");
+
+    // Every record has a time of its own, so its place in each answer is known.
+    const written = cases.map(([count], k) => Array.from({ length: count }, (_, n) => ({
+      ...JSON.parse(holding(`prov_${k}_${n}`, commits[k])).records[0],
+      createdAt: new Date(Date.UTC(2005, 3, 7) + n * cases.length + k).toISOString(),
+    })));
+    const notes = written.map((records) => JSON.stringify({ schema: "causet.note/v1", records }));
+    assert.ok(notes.every((note) => note.length < NOTE_BYTES), "only the record bound is crossed");
+    for (const [k, note] of notes.slice(1).entries()) {
+      history.run(["notes", "--ref=causet", "add", "-F", "-", commits[k + 1]], note);
+    }
+    noteAndImport(history, commits[0], notes[0]);
+
+    // A stored note over the bound gives nothing. The review beside one is
+    // in no stored note, so it is read.
+    const imported = written.map((records) => (records.length > full ? [] : records));
+    const expected = imported.map((records, k) => [...records.map(({ id }) => id), ...reviews[k]]);
+    assert.equal(expected[2].length, full + 1);
+    const over = [3, 4].map((k) => translate(commits[k]));
+    const total = expected.flat().length;
+    const [status, validation, listed, shown] = await readsWithoutGit(history.native, [
+      ["metadata", "status", "--json"], ["metadata", "validate", "--json"], ["receipts", "--json"], ["receipts"],
+    ]);
+    for (const [command, text] of [["status", status], ["validate", validation]]) {
+      const report = JSON.parse(text);
+      const { targetCount, recordCount, acceptedCount, records } = report.scopes.sharedPortable.notes;
+      // The last commit has its stored note and, beside it, its review.
+      assert.deepEqual({ targetCount, recordCount, acceptedCount }, { targetCount: cases.length + 1, recordCount: total, acceptedCount: total }, command);
+      assert.deepEqual(report.diagnostics.map(({ code, subject }) => [code, subject]).sort(), over.map((commit) => ["oversize-record", commit]).sort(), command);
+      for (const [k, commit] of commits.entries()) {
+        const ids = records.filter((record) => record.attachment === translate(commit)).map(({ id }) => id);
+        assertSameList(ids.sort(), [...expected[k]].sort(), `${command} of commit ${k}`);
+      }
+    }
+    for (const [k, commit] of commits.entries()) {
+      assertSameList(entries(commit), expected[k], `provenance of commit ${k}`);
+    }
+    const receipts = JSON.parse(listed);
+    const inOrder = [...imported.flat().sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1)).map(({ id }) => id), ...reviews.flat()];
+    assertSameList(receipts.map(({ id }) => id), inOrder, "receipts");
+    // As a person reads them.
+    assert.ok(shown.startsWith(`${total} causal records\n`), shown.slice(0, 200));
+    assertSameList(answered("provenance", translate(commits[2])).match(/\bprov_\w+/g), expected[2], "provenance as a person reads it");
+
+    // The original reads its full notes, and none over the bound. The copy
+    // answers for the records it imported as the original does.
+    const report = JSON.parse(original("metadata", "status", "--json"));
+    assert.equal(report.scopes.sharedPortable.notes.acceptedCount, imported.flat().length);
+    assert.deepEqual(report.diagnostics.map(({ code, subject }) => [code, subject]).sort(), [3, 4].map((k) => ["oversize-record", commits[k]]).sort());
+    const ours = new Set(reviews.flat());
+    assertSameList(receipts.filter(({ id }) => !ours.has(id)), JSON.parse(translate(original("receipts", "--json"))), "the original's receipts");
+
+    // A write is still held to the bound, and one that repeats a review is
+    // refused for that first, at the bound and over it.
+    const state = () => [
+      JSON.parse(answered("op", "show", "--json")).id,
+      ...[TYPES.fact, TYPES.factLogEntry, TYPES.operation].map((type) => heldBodies(history.native, type).size),
+    ];
+    const before = state();
+    const refusals = [1, 2].flatMap((k) => [[k, "T", "already-exists"], [k, "U", "resource-bound-exceeded"]]);
+    await Promise.all(refusals.map(([k, reviewer, code]) => assert.rejects(
+      readsWithoutGit(history.native, [["provenance", "review", translate(commits[k]), "--actor", reviewer, "--json"]]),
+      (refused) => refused.code === 1 && JSON.parse(refused.stdout).code === code,
+      `${reviewer} on commit ${k}`,
+    )));
+    assert.deepEqual(state(), before, "a refusal writes nothing");
+
+    const again = cst(history.root, ["import", "source", "native"]);
+    assert.equal(again.status, 0, again.stderr);
+    assert.deepEqual(state(), before, "an import of an unchanged original writes nothing");
+    assertSameList(entries(commits[2]), expected[2], "provenance after it");
   });
 }
 
