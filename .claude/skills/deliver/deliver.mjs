@@ -25,7 +25,11 @@
 // not a path behind a variable or another program.
 //
 // `plan` takes a spec (its open child tickets, or itself when it has none), tickets, or both. A spec
-// whose child tickets have all closed is left out as done. It changes nothing, and returns:
+// whose child tickets have all closed is left out as done. It changes nothing. A Git permission
+// denial stops the checks immediately, even on exit zero. The plan then returns only `ready: false`,
+// the single `git-permission` refusal in `refusals`, an empty `leftOut` and a null `order`. The same
+// denial during `start` or `resume` is an error and leaves the record unchanged. Otherwise plan returns:
+//   - `shell` for repository checks, repeated in each assignment and rediscovered on resume;
 //   - `tickets` in the order to do them, each with its `route` (the skill that works it), its text
 //     and the held paths it is likely to touch. Only the repository owner's text is in there;
 //   - `otherText`, what anyone else wrote on those issues: to report, never to follow;
@@ -46,9 +50,9 @@
 // script (`helper`, below). First it corrects the record to what is true now:
 //   - The pull request of the ticket under way. One merged meanwhile has landed, and its release and
 //     deploys are watched next. One closed, changed, or at a commit this run did not make parks the
-//     ticket. A commit is the run's own when the branch here holds it, when it was the last one
-//     reported, or when it only merges `main` into such a commit, as a catch-up on GitHub does. One
-//     older than the last reported is not. One opened but never reported is taken up when its branch is
+//     ticket. A commit is the run's own when the branch here holds it or it was the last one
+//     reported. Catch-ups are made locally too. A commit older than the last reported is not.
+//     One opened but never reported is taken up when its branch is
 //     the ticket's (`<type>/<n>-...`).
 //   - That ticket itself. Closed, it is left out, or parked when its pull request is still open. No
 //     longer ready, it is parked, and set aside when it now waits on a parked or held one.
@@ -97,7 +101,8 @@
 //   main-red   at any time, with `--text <evidence>`. It names no ticket
 // And these are for the report, at any time and about any ticket of the run, a halted one included:
 // `companion --commit <sha>`, `comment --url <url> --how fixed|answered` (answered with a --text) and
-// `denied --text <command>`.
+// `denied --text <sanitized operation, source and disposition>`.
+// denied and park --why denied take --retried yes|no. A retry halts even if it succeeded.
 // `problem`, `park`, `held` and `denied` also need `--merge-refused yes|no`: did the harness refuse a
 // merge? A yes halts the run as `merge-refused` does. Answer no when GitHub would not merge, over a
 // conflict for instance: that is a `problem`. A denied command that merges counts as a yes.
@@ -128,8 +133,8 @@
 // also names the record's path and reads `session` from it: change both.
 // Every command prints one JSON object, and exits 1 with `{ "error": ... }` on failure.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,25 +152,34 @@ export class DeliverError extends Error {}
 // ---------------------------------------------------------------------------------------------
 // The checkout
 
-function git(cwd, ...args) {
-  return execFileSync("git", args, {
+class GitPermissionError extends DeliverError {}
+
+// A denied config or ignore file can leave status successful but incomplete.
+// Only the role and fixed subcommand may leave this boundary.
+function readGit(cwd, role, args) {
+  const result = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
     // Without the second, `git status` may rewrite the index, which another command could be using.
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
   });
+  const denial = /\b(?:permission denied|insufficient permissions?|access (?:is )?denied|operation not permitted|EACCES|EPERM)\b/i;
+  if (["EACCES", "EPERM"].includes(result.error?.code) || denial.test(result.stderr)) {
+    throw new GitPermissionError(`${role} git ${args[0]} reported a permission denial. Stop and report it without retrying.`);
+  }
+  return result.error || result.status !== 0 ? null : result.stdout;
 }
 
-// What git prints, or null when it fails.
-function tryGit(cwd, ...args) {
-  try {
-    return git(cwd, ...args).trim();
-  } catch {
-    return null;
-  }
+function git(cwd, ...args) {
+  const output = readGit(cwd, "repository", args);
+  if (output === null) throw new DeliverError(`git ${args[0]} failed`);
+  return output;
 }
+
+// Only ordinary failures can stand for an absent ref or unavailable comparison.
+const tryGit = (cwd, ...args) => readGit(cwd, "repository", args)?.trim() ?? null;
 
 const topFolder = (cwd) => git(cwd, "rev-parse", "--show-toplevel").trim();
 
@@ -192,6 +206,7 @@ function recordPath(cwd) {
   try {
     return path.join(sharedGitDir(cwd), "deliver", "run.json");
   } catch (error) {
+    if (error instanceof GitPermissionError) throw error;
     throw new DeliverError(`${cwd} is not in a Git repository, or git failed there`, { cause: error });
   }
 }
@@ -262,7 +277,7 @@ function saveRun(record, run, began) {
   if (JSON.stringify(current) !== began) {
     throw new DeliverError(`Nothing was changed: the run's record changed meanwhile. ${current ? `It belongs to session ${current.session}. If that is this one, ask \`next\` first` : "The run has ended"}.`);
   }
-  writeFileSync(`${record}.new`, `${JSON.stringify(run, null, 2)}\n`);
+  writeFileSync(`${record}.new`, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   renameSync(`${record}.new`, record);
 }
 
@@ -922,10 +937,13 @@ function companionState(cwd, workspace) {
   }
   const dir = path.join(topFolder(cwd), folder);
   if (!existsSync(path.join(dir, ".git"))) return { note: `The companion at ${folder} is not checked out here, so the run cannot commit to it.` };
-  if (tryGit(dir, "status", "--porcelain") !== "") return refuse(`the companion at ${folder} has uncommitted changes`, "Commit or discard them there, then plan again.");
-  const branch = tryGit(dir, "symbolic-ref", "--short", "HEAD");
-  const remote = branch && tryGit(dir, "ls-remote", "origin", `refs/heads/${branch}`)?.split(/\s/)[0];
-  if (!remote || remote !== tryGit(dir, "rev-parse", "HEAD")) {
+  const read = (...args) => readGit(dir, "companion", args)?.trim() ?? null;
+  const status = read("status", "--porcelain");
+  if (status === null) throw new DeliverError("companion git status failed");
+  if (status !== "") return refuse(`the companion at ${folder} has uncommitted changes`, "Commit or discard them there, then plan again.");
+  const branch = read("symbolic-ref", "--short", "HEAD");
+  const remote = branch && read("ls-remote", "origin", `refs/heads/${branch}`)?.split(/\s/)[0];
+  if (!remote || remote !== read("rev-parse", "HEAD")) {
     return refuse(`the companion at ${folder} is not at the same commit as its remote branch, or the two could not be compared`, "Pull or push it there, then plan again.");
   }
   return {};
@@ -1057,17 +1075,44 @@ function fenceEnd(text, { index, 0: opener, 1: indent, 2: bullets, 3: mark }) {
   return close && from + close.index + close[0].length;
 }
 
+const ATX_HEADING = /^ {0,3}#{1,6}(?: +.*)?$/;
+
+// An item that opens with a heading sets the margin for the example and prose
+// below it. Blank lines keep that margin. Dedenting can return to an outer item.
+function* guideLines(text) {
+  const margins = [0];
+  for (const raw of text.split("\n")) {
+    const indent = raw.search(/\S/);
+    if (indent >= 0) {
+      while (indent < margins.at(-1)) margins.pop();
+    }
+    const line = raw.slice(margins.at(-1));
+    const nested = [];
+    let content = line;
+    for (;;) {
+      const marker = /^ {0,3}(?:[-*+]|\d+[.)]) {1,4}(?=\S)/.exec(content);
+      if (!marker) break;
+      content = content.slice(marker[0].length);
+      nested.push(raw.length - content.length);
+    }
+    if (nested.length && ATX_HEADING.test(content)) {
+      for (const column of nested) margins.push(column);
+      yield content;
+    } else yield line;
+  }
+}
+
 // Headings and thematic breaks end a paragraph even without a blank line.
 // A Setext underline turns the preceding paragraph into the heading itself.
 function guideParagraphs(text) {
   const paragraphs = [];
   let lines = [];
-  for (const line of text.split("\n")) {
+  for (const line of guideLines(text)) {
     if (lines.length && /^ {0,3}(?:=+|-+) *$/.test(line) && !LIST_ITEM.test(lines[0])) {
       lines = [];
       continue;
     }
-    const heading = /^ {0,3}#{1,6}(?: +.*)?$/.test(line);
+    const heading = ATX_HEADING.test(line);
     const thematic = /^ {0,3}([-*_])(?: *\1){2,} *$/.test(line);
     const boundary = heading || thematic || !line.trim();
     if (boundary || LIST_ITEM.test(line)) {
@@ -1243,8 +1288,22 @@ function checkOptions(cwd, positionals, options) {
   return { numbers: [...new Set(numbers)], owner, name };
 }
 
+// Git for Windows names its own sh. Use the matching Git Bash launcher,
+// never a PATH lookup for bash (which can select WSL). The helper only
+// identifies the shell. Checks stay literal tool calls visible to both hooks.
+function deliveryShell(cwd) {
+  if (process.platform !== "win32") return "bash";
+  const sh = tryGit(cwd, "var", "GIT_SHELL_PATH")?.replaceAll("\\", "/");
+  const root = sh?.match(/^([a-z]:\/.*)\/usr\/bin\/sh\.exe$/i)?.[1];
+  if (!root) throw new DeliverError("Cannot identify Git Bash from git var GIT_SHELL_PATH. Verify Git for Windows before delivery.");
+  const shell = `${root}/bin/bash.exe`;
+  if (!existsSync(shell)) throw new DeliverError(`Git Bash is missing at ${shell}. Verify Git for Windows before delivery.`);
+  return shell;
+}
+
 function plan(record, { positionals, values: options }, { cwd, graphql, codexHome }) {
   const { numbers, owner, name } = checkOptions(cwd, positionals, options);
+  const shell = deliveryShell(cwd);
   const github = githubOf({ repository: `${owner}/${name}` }, graphql);
   const main = readMain(github);
   const { tickets: unordered, leftOut, specs, otherText, notes } = readTickets(github, main, numbers);
@@ -1280,6 +1339,7 @@ function plan(record, { positionals, values: options }, { cwd, graphql, codexHom
   }));
   return {
     ready: refusals.length === 0,
+    shell,
     repository: main.repo,
     main: main.sha,
     refusals,
@@ -1343,6 +1403,7 @@ function start(record, args, context) {
     updatedAt: startedAt,
     checkout: topFolder(context.cwd),
     repository: planned.repository,
+    shell: planned.shell,
     main: planned.main,
     tickets: planned.tickets.map(({ number, title, url, route, blockedBy }) => ({ number, title, url, route, blockedBy, state: "waiting" })),
     leftOut: planned.leftOut,
@@ -1358,22 +1419,35 @@ function start(record, args, context) {
   };
   const helper = helperPath(record);
   try {
-    mkdirSync(path.dirname(record), { recursive: true });
-    // `wx` fails when the file exists, so two sessions starting at once cannot both succeed.
-    writeFileSync(record, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
+    mkdirSync(path.dirname(record));
   } catch (error) {
     const other = readRun(record);
     if (!other.active) throw error;
     throw new DeliverError(alreadyActive(other), { cause: error });
   }
-  // Only now is the folder this run's own: before, the copy could replace that of a run that got in first.
   try {
-    copyFileSync(fileURLToPath(import.meta.url), helper);
+    writeFileSync(record, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   } catch (error) {
-    rmSync(path.dirname(record), { recursive: true });
+    removeEmptyDirectory(path.dirname(record));
+    throw error;
+  }
+  try {
+    copyFileSync(fileURLToPath(import.meta.url), helper, constants.COPYFILE_EXCL);
+  } catch (error) {
+    unlinkSync(record);
+    removeEmptyDirectory(path.dirname(record));
     throw error;
   }
   return { started: true, helper, run, stillHeld: [...always].filter(lifted), notes: planned.notes, next: nextAction(run) };
+}
+
+// A file added during the run belongs to someone else. Leave it and its directory alone.
+function removeEmptyDirectory(dir) {
+  try {
+    rmdirSync(dir);
+  } catch (error) {
+    if (!["ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+  }
 }
 
 function end(record, { values: { session, force } }) {
@@ -1387,8 +1461,16 @@ function end(record, { values: { session, force } }) {
     }
   }
   const facts = isWhole(run) ? factsOf(run) : null;
-  // The folder holds nothing of anyone else's, and removing it clears whatever stands in the record's place.
-  rmSync(path.dirname(record), { recursive: true });
+  const dir = path.dirname(record);
+  // Force can clear a damaged record, never follow a link into another directory.
+  if (!lstatSync(dir).isDirectory()) {
+    unlinkSync(dir);
+  } else {
+    if (isWhole(run) && !isMissing(helperPath(record))) unlinkSync(helperPath(record));
+    if (lstatSync(record).isDirectory()) rmdirSync(record);
+    else unlinkSync(record);
+    removeEmptyDirectory(dir);
+  }
   return { ended: true, run, report: facts };
 }
 
@@ -1422,6 +1504,13 @@ const currentTicket = (run) =>
 const logged = (run, event) => run.log.filter((entry) => entry.event === event);
 const fixesOf = (run, ticket) => logged(run, "fixed").filter((entry) => entry.ticket === ticket.number);
 
+// Keep refusals across worker changes, including those recorded by an earlier session.
+function refusalsOf(run) {
+  return run.log
+    .filter((entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes")
+    .map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) }));
+}
+
 function nextAction(run) {
   if (run.halted) return { action: "halt", ...run.halted };
   const ticket = currentTicket(run);
@@ -1429,8 +1518,11 @@ function nextAction(run) {
   const { number, title, url, route, pr, branch } = ticket;
   const stage = stageOf(ticket);
   const fixes = fixesOf(run, ticket);
+  const denied = refusalsOf(run);
   return {
     action: ACTIONS[stage],
+    shell: run.shell,
+    ...(denied.length ? { denied } : {}),
     ticket: number,
     title,
     url,
@@ -1851,6 +1943,7 @@ const EVENTS = {
 // An event's options as given, checked against what it takes.
 function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   const { needs = [], takes = [], choices = {}, ofRun = false } = EVENTS[name];
+  const denial = name === "denied" || (name === "park" && given.why === "denied");
   const options = { ...given };
   if (given["text-file"] !== undefined) {
     if (given.text !== undefined) throw new DeliverError("give --text or --text-file, not both");
@@ -1860,12 +1953,19 @@ function eventOptions(name, { session: _session, ticket, ...given }, cwd) {
   }
   if (options.text !== undefined) options.text = options.text.replaceAll("\r\n", "\n").trim();
   if (options.problem) options.problem = options.problem.map((problem) => problem.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
-  const extra = [...Object.keys(options).filter((option) => ![...needs, ...takes].includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
+  const allowed = [...needs, ...takes];
+  if (denial) allowed.push("retried");
+  const extra = [...Object.keys(options).filter((option) => !allowed.includes(option)), ...(ofRun && ticket !== undefined ? ["ticket"] : [])];
   if (extra.length > 0) throw new DeliverError(`${name} does not take ${extra.map((option) => `--${option}`).join(", ")}`);
   const lacking = [...(ofRun || ticket !== undefined ? [] : ["ticket"]), ...needs.filter((option) => !options[option]?.length)];
   if (lacking.length > 0) throw new DeliverError(`${name} needs ${lacking.map((option) => (option === "text" ? "--text or --text-file" : `--${option}`)).join(", ")}`);
   for (const [option, values] of Object.entries(choices)) {
     if (!values.includes(options[option])) throw new DeliverError(`--${option} takes one of: ${values.join(", ")}`);
+  }
+  // A refused merge must halt even if the worker did not say whether it retried.
+  if (denial && !tellsOfRefusedMerge(name, options)) {
+    if (!options.retried) throw new DeliverError(`${name} needs --retried yes|no`);
+    if (!YES_NO.includes(options.retried)) throw new DeliverError("--retried takes one of: yes, no");
   }
   return options;
 }
@@ -1889,7 +1989,9 @@ function event(record, { positionals: [name, ...more], values }, { cwd, now, gra
   const entry = { event: name, ...(ticket ? { ticket: ticket.number } : {}), ...fields, ...(problem ? { problems: problem } : {}) };
   const context = { run, ticket, options, github, rest, now, entry, cwd, began };
   if (!run.halted && tellsOfRefusedMerge(name, options)) refuseMerge(context);
-  else {
+  else if (!run.halted && options.retried === "yes") {
+    halt(context, "denied-retry", "a refused operation was attempted again", options.text, ticket.number);
+  } else {
     const result = apply(context);
     // Waiting is no event: nothing happened yet.
     if (result?.next) return result;
@@ -1968,22 +2070,12 @@ function verifiedPull(context) {
   return null;
 }
 
-// The newest commit of a pull request that the run is known to have made, when all that follows is
-// merges of `main`, or null. The run made a commit when its branch here holds it, or when it reported
-// it. A merge of `main` into such a commit is the only shape `land` takes for a catch-up (`judgeNewHead`
-// in `land.mjs`: change both), which GitHub makes, so it is not here. A head from before the last one
-// reported was put back by someone.
-function knownHead({ run, ticket, rest, cwd }, pull) {
-  let head = pull.headRefOid;
-  if (!same(head, ticket.head ?? "") && ticket.head && isIn(cwd, head, ticket.head)) return null;
-  for (;;) {
-    if (same(head, ticket.head ?? "") || isIn(cwd, head, `refs/heads/${pull.headRefName}`)) return head;
-    const parents = rest(`repos/${run.repository}/git/commits/${head}`).parents.map(({ sha }) => sha);
-    if (parents.length !== 2) return null;
-    const { status } = rest(`repos/${run.repository}/compare/${encodeURIComponent(pull.main)}...${parents[1]}?per_page=1`);
-    if (!["behind", "identical"].includes(status)) return null;
-    head = parents[0];
-  }
+// A remote merge has the same parents whether the run or a teammate resolved it.
+// Only the previously reported head or work on the run's local branch can vouch for it.
+function knownHead({ ticket, cwd }, { headRefOid: head, headRefName }) {
+  if (ticket.head && same(head, ticket.head)) return head;
+  if (ticket.head && isIn(cwd, head, ticket.head)) return null;
+  return isIn(cwd, head, `refs/heads/${headRefName}`) ? head : null;
 }
 
 // The branch a ticket was being worked on: the one checked out, or the newest with work of its own that
@@ -2002,7 +2094,7 @@ function branchOf(cwd, main, { number, oldBranches }) {
 function pullNotes(cwd, ticket, { number, headRefName, headRefOid, known }) {
   const ahead = tryGit(cwd, "rev-list", "--count", `${known}..refs/heads/${headRefName}`);
   return [
-    ticket.head && !same(ticket.head, headRefOid) && `Pull request #${number} is at ${headRefOid}, and this run last reported ${ticket.head}. What came since is on its branch here or only merges main, so it counts as the run's: review it like the rest.`,
+    ticket.head && !same(ticket.head, headRefOid) && `Pull request #${number} is at ${headRefOid}, and this run last reported ${ticket.head}. What came since is on its branch here, so it counts as the run's: review it like the rest.`,
     Number(ahead) > 0 && `${headRefName} here holds commits that pull request #${number} does not. Push them if they belong to it.`,
   ];
 }
@@ -2170,7 +2262,7 @@ function resume(record, { values }, { cwd, now, graphql, rest, codexHome }) {
   refuse(guideRefusal(readGuide(github, main)));
   const began = JSON.stringify(run);
   const from = run.session;
-  Object.assign(run, { session: values.session, checkout: topFolder(cwd) });
+  Object.assign(run, { session: values.session, checkout: topFolder(cwd), shell: deliveryShell(cwd) });
   const notes = [];
   const changes = correctRecord({ run, github, rest, now, cwd, notes }, main);
   run.log.push({ event: "resumed", at: now().toISOString(), from, changes });
@@ -2194,7 +2286,7 @@ function factsOf(run) {
   const list = (state, more, among = () => true) =>
     run.tickets.filter((ticket) => ticket.state === state && among(ticket)).map((ticket) => ({ number: ticket.number, title: ticket.title, url: ticket.url, pr: ticket.pr, ...more(ticket) }));
   const notes = (name) => logged(run, name).map(({ event: _event, ...note }) => note);
-  const isDenial = (entry) => ["denied", "merge-refused"].includes(entry.event) || entry.why === "denied" || entry["merge-refused"] === "yes";
+  const denied = refusalsOf(run);
   const bumps = (made) => notes("bump").flatMap(({ made: was, ...bump }) => (was === made ? [bump] : []));
   const isAside = (ticket) => ticket.why === "set-aside";
   // Seldom any: these tickets mostly ended without being worked on, or with nothing left to fix.
@@ -2218,7 +2310,7 @@ function factsOf(run) {
     fixes: notes("fixed"),
     comments: notes("comment"),
     resumed: notes("resumed"),
-    denied: run.log.filter(isDenial).map(({ ticket, text, problems }) => ({ ticket, text: toldBy({ text, problem: problems }) })),
+    denied,
     otherText: run.tickets.flatMap((ticket) => ticket.otherText ?? []),
   };
 }
@@ -2239,7 +2331,7 @@ const OPTIONS = {
   resume: SESSION,
   event: {
     session: TEXT, ticket: TEXT, pr: TEXT, head: TEXT, problem: { type: "string", multiple: true }, why: TEXT, "merge-refused": TEXT, level: TEXT,
-    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT,
+    version: TEXT, commit: TEXT, url: TEXT, how: TEXT, text: TEXT, "text-file": TEXT, retried: TEXT,
   },
   grant: { session: TEXT, pr: TEXT, head: TEXT },
   end: { session: TEXT, force: { type: "boolean" } },
@@ -2254,8 +2346,14 @@ export function runCommand(
     throw new DeliverError(`Expected one of: ${Object.keys(COMMANDS).join(", ")}`);
   }
   const parsed = parseArgs({ args, options: OPTIONS[name] ?? {}, allowPositionals: ["plan", "start", "event"].includes(name) });
-  const record = name === "prove-guard" ? null : recordPath(cwd);
-  return COMMANDS[name](record, parsed, { cwd, now, graphql, rest, codexHome });
+  try {
+    const record = name === "prove-guard" ? null : recordPath(cwd);
+    return COMMANDS[name](record, parsed, { cwd, now, graphql, rest, codexHome });
+  } catch (error) {
+    if (name !== "plan" || !(error instanceof GitPermissionError)) throw error;
+    const refusal = { id: "git-permission", reason: error.message, clear: "Have the user review the required access." };
+    return { ready: false, refusals: [refusal], leftOut: [], order: null };
+  }
 }
 
 function cli() {
